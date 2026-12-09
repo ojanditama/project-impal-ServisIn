@@ -60,8 +60,8 @@ export default function CustomerDashboardPage() {
                 lastServiceDate: v.lastServiceDate,
               })
           );
-          dbStore.setVehicles(mapped);
-          const act = dbStore.getActiveVehicle(user.id) || mapped.find((v) => v.isActive) || mapped[0];
+          const synced = dbStore.syncRemoteVehicles(mapped);
+          const act = dbStore.getActiveVehicle(user.id) || synced.find((v) => v.isActive) || synced[0];
           if (act) setActiveVehicle(act);
         }
       })

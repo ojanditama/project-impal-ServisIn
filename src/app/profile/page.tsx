@@ -5,10 +5,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AppNavbar from "@/components/AppNavbar";
 import CustomerBottomNav from "@/components/CustomerBottomNav";
+import ImageEditorModal from "@/components/ImageEditorModal";
 import { dbStore } from "@/lib/store";
+import { SupabaseService } from "@/lib/supabase";
 
 import { User } from "@/models/User";
 import { Vehicle } from "@/models/Vehicle";
+
+const DEFAULT_CUSTOMER_AVATAR =
+  "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&h=200&q=80";
 
 export default function CustomerProfilePage() {
   const router = useRouter();
@@ -17,16 +22,40 @@ export default function CustomerProfilePage() {
 
   const [userTier, setUserTier] = useState<"Regular" | "VIP">("Regular");
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showAvatarModal, setShowAvatarModal] = useState(false);
+  const [avatarToast, setAvatarToast] = useState("");
   const [walletBalance, setWalletBalance] = useState(650000);
 
   useEffect(() => {
-    const cur = dbStore.getCurrentUser();
-    setUser(cur);
-    setUserTier(dbStore.getUserTier(cur.id));
-    setWalletBalance(dbStore.getCustomerBalance());
-    const veh = dbStore.getActiveVehicle(cur.id);
-    if (veh) setActiveVeh(veh);
+    let active = true;
+    const loadProfile = async () => {
+      const cur = dbStore.getCurrentUser();
+      const tier = dbStore.getUserTier(cur.id);
+      const bal = dbStore.getCustomerBalance();
+      const veh = dbStore.getActiveVehicle(cur.id);
+      if (!active) return;
+      setUser(cur);
+      setUserTier(tier);
+      setWalletBalance(bal);
+      if (veh) setActiveVeh(veh);
+    };
+    void loadProfile();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const handleSaveAvatar = async (newAvatarUrl: string) => {
+    const updated = dbStore.updateUserAvatar(user.id, newAvatarUrl);
+    if (updated) {
+      setUser(updated);
+    } else {
+      setUser(new User({ ...user, avatarUrl: newAvatarUrl }));
+    }
+    await SupabaseService.updateUserAvatar(user.id, newAvatarUrl);
+    setAvatarToast("Foto profil berhasil diperbarui!");
+    setTimeout(() => setAvatarToast(""), 3500);
+  };
 
   const handleLogout = () => {
     if (typeof window !== "undefined") {
@@ -50,18 +79,45 @@ export default function CustomerProfilePage() {
           <div className="lg:col-span-4 flex flex-col gap-5 lg:sticky lg:top-24">
             {/* User Profile Card */}
             <div className="bg-surface-container-lowest rounded-3xl p-6 border border-surface-container-high/60 shadow-sm flex flex-col items-center text-center gap-3 relative">
-              <div className="relative">
+              <div className="relative group">
                 <img
-                  src={user.avatarUrl}
+                  src={user.avatarUrl || DEFAULT_CUSTOMER_AVATAR}
                   alt={user.name}
                   className={`w-24 h-24 rounded-full object-cover ring-4 shadow-md ${
                     userTier === "VIP" ? "ring-amber-400" : "ring-primary-container/30"
                   }`}
                 />
-                <span className="absolute bottom-0 right-0 w-6 h-6 rounded-full bg-tertiary text-white flex items-center justify-center text-xs font-bold ring-2 ring-surface">
-                  ✓
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAvatarModal(true)}
+                  title="Ganti Foto Profil"
+                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-primary text-on-primary flex items-center justify-center ring-2 ring-surface shadow-md hover:brightness-110 active:scale-95 transition-all"
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                    photo_camera
+                  </span>
+                </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setShowAvatarModal(true)}
+                className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
+                  edit
+                </span>
+                <span>Ganti Foto Profil</span>
+              </button>
+
+              {avatarToast && (
+                <div className="w-full px-3 py-2 rounded-xl bg-tertiary-fixed text-tertiary text-xs font-bold flex items-center justify-center gap-1.5">
+                  <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                    check_circle
+                  </span>
+                  <span>{avatarToast}</span>
+                </div>
+              )}
 
               <div>
                 <h2 className="font-headline-md text-xl font-bold text-on-surface">
@@ -380,6 +436,19 @@ export default function CustomerProfilePage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Profile Picture Editor Modal */}
+      {showAvatarModal && (
+        <ImageEditorModal
+          title="Ganti Foto Profil"
+          subtitle="Upload foto dari galeri atau tempel URL gambar baru"
+          currentImageUrl={user.avatarUrl || DEFAULT_CUSTOMER_AVATAR}
+          defaultImageUrl={DEFAULT_CUSTOMER_AVATAR}
+          aspect="avatar"
+          onSave={handleSaveAvatar}
+          onClose={() => setShowAvatarModal(false)}
+        />
       )}
 
       {/* Mobile Bottom Navigation (Auto hidden on desktop via md:hidden) */}

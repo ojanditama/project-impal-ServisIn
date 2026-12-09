@@ -1,13 +1,17 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import Link from "next/link";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import AppNavbar from "@/components/AppNavbar";
 import CustomerBottomNav from "@/components/CustomerBottomNav";
+import ImageEditorModal from "@/components/ImageEditorModal";
 import { dbStore } from "@/lib/store";
 import { Vehicle } from "@/models/Vehicle";
 import { SupabaseService } from "@/lib/supabase";
+import { compressImageFile } from "@/lib/image-upload";
+
+const DEFAULT_VEHICLE_IMAGE =
+  "https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&w=800&q=80";
 
 export default function VehiclesPage() {
   const router = useRouter();
@@ -20,25 +24,43 @@ export default function VehiclesPage() {
   const [newModel, setNewModel] = useState("HR-V RS Turbo 1.5");
   const [newPlate, setNewPlate] = useState("B 8899 WXY");
   const [newYear, setNewYear] = useState(2023);
+  const [newImageUrl, setNewImageUrl] = useState("");
+  const [uploadingNewPhoto, setUploadingNewPhoto] = useState(false);
+  const newPhotoInputRef = useRef<HTMLInputElement>(null);
+
+  // Vehicle Photo Editor & Edit Vehicle Modal State
+  const [photoEditVehicle, setPhotoEditVehicle] = useState<Vehicle | null>(null);
+  const [editVehicle, setEditVehicle] = useState<Vehicle | null>(null);
+  const [editBrand, setEditBrand] = useState("");
+  const [editModel, setEditModel] = useState("");
+  const [editPlate, setEditPlate] = useState("");
+  const [editYear, setEditYear] = useState(2021);
+  const [editColor, setEditColor] = useState("");
+  const [editOdometer, setEditOdometer] = useState(0);
+  const [editSaving, setEditSaving] = useState(false);
 
   const handleOpenModal = () => {
     const randomNum = Math.floor(1000 + Math.random() * 8999);
     const suffixes = ["WXY", "KLM", "PQR", "STU", "ZXC", "ABC"];
     const randomSuffix = suffixes[Math.floor(Math.random() * suffixes.length)];
     setNewPlate(`B ${randomNum} ${randomSuffix}`);
+    setNewImageUrl("");
     setModalError("");
     setIsModalOpen(true);
   };
 
   useEffect(() => {
-    const currentUser = dbStore.getCurrentUser();
-    // 1. Initial state from local store
-    const localVehs = dbStore.getVehicles(currentUser.id);
-    setVehicles(localVehs);
+    let active = true;
 
-    // 2. Fetch from Supabase
-    SupabaseService.getVehicles(currentUser.id)
-      .then((sbVehs) => {
+    const loadVehicles = async () => {
+      const currentUser = dbStore.getCurrentUser();
+      const localVehs = dbStore.getVehicles(currentUser.id);
+      if (!active) return;
+      setVehicles(localVehs);
+
+      try {
+        const sbVehs = await SupabaseService.getVehicles(currentUser.id);
+        if (!active) return;
         if (Array.isArray(sbVehs) && sbVehs.length > 0) {
           const mapped = sbVehs.map(
             (v) =>
@@ -57,14 +79,85 @@ export default function VehiclesPage() {
                 lastServiceDate: v.lastServiceDate,
               })
           );
-          setVehicles(mapped);
-          dbStore.setVehicles(mapped);
+          const synced = dbStore.syncRemoteVehicles(mapped);
+          if (active) setVehicles(synced);
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         console.warn("[VehiclesPage] Supabase sync notice:", err);
-      });
+      }
+    };
+
+    void loadVehicles();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const handleNewPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setModalError("");
+    setUploadingNewPhoto(true);
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: 960,
+        maxHeight: 640,
+        quality: 0.82,
+      });
+      setNewImageUrl(compressed);
+    } catch (err: unknown) {
+      setModalError(err instanceof Error ? err.message : "Gagal memproses foto kendaraan.");
+    } finally {
+      setUploadingNewPhoto(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleSaveVehiclePhoto = async (newUrl: string) => {
+    if (!photoEditVehicle) return;
+    const currentUser = dbStore.getCurrentUser();
+    dbStore.updateVehicle(photoEditVehicle.id, { imageUrl: newUrl });
+    setVehicles([...dbStore.getVehicles(currentUser.id)]);
+    await SupabaseService.updateVehicle(photoEditVehicle.id, { imageUrl: newUrl });
+    setSuccessToast(
+      `Foto kendaraan ${photoEditVehicle.brand} ${photoEditVehicle.model} berhasil diperbarui!`
+    );
+    setTimeout(() => setSuccessToast(""), 3500);
+  };
+
+  const handleOpenEditModal = (veh: Vehicle) => {
+    setEditVehicle(veh);
+    setEditBrand(veh.brand);
+    setEditModel(veh.model);
+    setEditPlate(veh.licensePlate);
+    setEditYear(veh.year);
+    setEditColor(veh.color);
+    setEditOdometer(veh.odometerKm);
+  };
+
+  const handleSaveEditVehicle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editVehicle) return;
+    setEditSaving(true);
+    const currentUser = dbStore.getCurrentUser();
+    const updates = {
+      brand: editBrand.trim(),
+      model: editModel.trim(),
+      licensePlate: editPlate.trim().toUpperCase(),
+      year: Number(editYear) || editVehicle.year,
+      color: editColor.trim() || editVehicle.color,
+      odometerKm: Number(editOdometer) || editVehicle.odometerKm,
+    };
+
+    dbStore.updateVehicle(editVehicle.id, updates);
+    setVehicles([...dbStore.getVehicles(currentUser.id)]);
+    await SupabaseService.updateVehicle(editVehicle.id, updates);
+
+    setEditSaving(false);
+    setEditVehicle(null);
+    setSuccessToast(`Data ${updates.brand} ${updates.model} berhasil diperbarui!`);
+    setTimeout(() => setSuccessToast(""), 3500);
+  };
 
   const handleSetActive = async (id: string) => {
     const currentUser = dbStore.getCurrentUser();
@@ -101,6 +194,7 @@ export default function VehiclesPage() {
       odometerKm: 12000,
       healthPercent: 96,
       color: "Putih Mutiara",
+      imageUrl: newImageUrl || DEFAULT_VEHICLE_IMAGE,
     });
 
     // 1. Persist to Supabase
@@ -116,6 +210,7 @@ export default function VehiclesPage() {
         color: "Putih Mutiara",
         odometerKm: 12000,
         healthPercent: 96,
+        imageUrl: newImageUrl || DEFAULT_VEHICLE_IMAGE,
       });
 
       if (!res.success) {
@@ -123,9 +218,11 @@ export default function VehiclesPage() {
         setModalError(res.error || "Gagal menyimpan kendaraan ke database Supabase.");
         return;
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setSaving(false);
-      setModalError(err?.message || "Gagal menghubungi database Supabase.");
+      setModalError(
+        err instanceof Error ? err.message : "Gagal menghubungi database Supabase."
+      );
       return;
     }
 
@@ -220,13 +317,23 @@ export default function VehiclesPage() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
               {/* Left Column: Photo & Health Status */}
               <div className="lg:col-span-6 flex flex-col gap-4">
-                <div className="relative h-56 md:h-64 rounded-2xl overflow-hidden shadow-inner border border-surface-container-high/40">
+                <div className="relative h-56 md:h-64 rounded-2xl overflow-hidden shadow-inner border border-surface-container-high/40 group">
                   <img
-                    src={primaryVehicle.imageUrl}
+                    src={primaryVehicle.imageUrl || DEFAULT_VEHICLE_IMAGE}
                     alt={primaryVehicle.model}
                     className="w-full h-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end justify-between p-4 text-white">
+                  <button
+                    type="button"
+                    onClick={() => setPhotoEditVehicle(primaryVehicle)}
+                    className="absolute top-3 right-3 px-3 py-1.5 rounded-xl bg-black/65 hover:bg-black/80 backdrop-blur-md text-white font-bold text-xs flex items-center gap-1.5 shadow-md transition-all active:scale-95"
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                      photo_camera
+                    </span>
+                    <span>Ganti Foto</span>
+                  </button>
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent pointer-events-none flex items-end justify-between p-4 text-white">
                     <div className="flex items-center gap-2 text-xs md:text-sm font-semibold">
                       <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
                         speed
@@ -321,7 +428,8 @@ export default function VehiclesPage() {
                     <span>Riwayat Servis</span>
                   </button>
                   <button
-                    onClick={() => alert("Formulir sunting data kendaraan terbuka.")}
+                    type="button"
+                    onClick={() => handleOpenEditModal(primaryVehicle)}
                     className="h-11 rounded-xl bg-surface-container-low text-on-surface font-semibold text-xs md:text-sm flex items-center justify-center gap-2 hover:bg-surface-container transition-colors"
                   >
                     <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
@@ -380,8 +488,22 @@ export default function VehiclesPage() {
                     </span>
                   </div>
 
-                  <div className="relative h-40 rounded-2xl overflow-hidden">
-                    <img src={veh.imageUrl} alt={veh.model} className="w-full h-full object-cover" />
+                  <div className="relative h-40 rounded-2xl overflow-hidden group">
+                    <img
+                      src={veh.imageUrl || DEFAULT_VEHICLE_IMAGE}
+                      alt={veh.model}
+                      className="w-full h-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPhotoEditVehicle(veh)}
+                      className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-lg bg-black/65 hover:bg-black/80 backdrop-blur-md text-white font-bold text-[11px] flex items-center gap-1 shadow-sm transition-all"
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
+                        photo_camera
+                      </span>
+                      <span>Ganti Foto</span>
+                    </button>
                   </div>
                 </div>
 
@@ -513,6 +635,38 @@ export default function VehiclesPage() {
                 </div>
               </div>
 
+              {/* Optional Custom Photo for New Vehicle */}
+              <div className="bg-surface-container-low rounded-2xl p-3 flex items-center gap-3 border border-surface-container-high/60">
+                <img
+                  src={newImageUrl || DEFAULT_VEHICLE_IMAGE}
+                  alt="Preview"
+                  className="w-20 h-14 rounded-xl object-cover flex-shrink-0 border border-surface-container-high"
+                />
+                <div className="flex-1 flex flex-col gap-1">
+                  <span className="text-xs font-bold text-on-surface">
+                    Foto Kendaraan (Opsional)
+                  </span>
+                  <input
+                    ref={newPhotoInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    onChange={handleNewPhotoUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => newPhotoInputRef.current?.click()}
+                    disabled={uploadingNewPhoto}
+                    className="self-start px-3 py-1 rounded-lg bg-secondary text-on-secondary font-bold text-[11px] flex items-center gap-1 hover:brightness-105"
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
+                      photo_camera
+                    </span>
+                    <span>{uploadingNewPhoto ? "Memproses..." : "Upload Foto Sendiri"}</span>
+                  </button>
+                </div>
+              </div>
+
               <div className="flex items-center gap-1.5 px-3 py-1.5 bg-surface-container-low rounded-xl text-on-surface-variant text-[11px] font-semibold border border-surface-container-high/60">
                 <span className="material-symbols-outlined text-primary" style={{ fontSize: 16 }}>
                   cloud_sync
@@ -539,6 +693,140 @@ export default function VehiclesPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Modal: Sunting Data Kendaraan */}
+      {editVehicle && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-surface-container-lowest w-full max-w-md rounded-3xl p-6 shadow-2xl flex flex-col gap-4 animate-in zoom-in-95 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-surface-container-high/60 pb-3">
+              <h3 className="font-bold text-base text-on-surface">
+                Sunting Data Kendaraan
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditVehicle(null)}
+                className="w-8 h-8 rounded-full bg-surface-container-low flex items-center justify-center text-on-surface-variant hover:text-on-surface"
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+                  close
+                </span>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditVehicle} className="flex flex-col gap-3">
+              <div className="relative h-36 rounded-2xl overflow-hidden border border-surface-container-high">
+                <img
+                  src={editVehicle.imageUrl || DEFAULT_VEHICLE_IMAGE}
+                  alt={editVehicle.model}
+                  className="w-full h-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = editVehicle;
+                    setEditVehicle(null);
+                    setPhotoEditVehicle(target);
+                  }}
+                  className="absolute bottom-2.5 right-2.5 px-3 py-1.5 rounded-xl bg-black/70 text-white text-xs font-bold flex items-center gap-1.5 hover:bg-black/85"
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
+                    photo_camera
+                  </span>
+                  <span>Ganti Foto Kendaraan</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-on-surface block mb-1">Merk</label>
+                  <input
+                    type="text"
+                    value={editBrand}
+                    onChange={(e) => setEditBrand(e.target.value)}
+                    required
+                    className="w-full h-10 px-3 bg-surface-container-low rounded-xl text-xs text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-on-surface block mb-1">Model</label>
+                  <input
+                    type="text"
+                    value={editModel}
+                    onChange={(e) => setEditModel(e.target.value)}
+                    required
+                    className="w-full h-10 px-3 bg-surface-container-low rounded-xl text-xs text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-on-surface block mb-1">Plat Nomor</label>
+                  <input
+                    type="text"
+                    value={editPlate}
+                    onChange={(e) => setEditPlate(e.target.value.toUpperCase())}
+                    required
+                    className="w-full h-10 px-3 bg-surface-container-low rounded-xl text-xs font-mono font-bold uppercase text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-on-surface block mb-1">Tahun</label>
+                  <input
+                    type="number"
+                    value={editYear}
+                    onChange={(e) => setEditYear(Number(e.target.value))}
+                    required
+                    className="w-full h-10 px-3 bg-surface-container-low rounded-xl text-xs text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-on-surface block mb-1">Warna</label>
+                  <input
+                    type="text"
+                    value={editColor}
+                    onChange={(e) => setEditColor(e.target.value)}
+                    className="w-full h-10 px-3 bg-surface-container-low rounded-xl text-xs text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-on-surface block mb-1">Odometer (km)</label>
+                  <input
+                    type="number"
+                    value={editOdometer}
+                    onChange={(e) => setEditOdometer(Number(e.target.value))}
+                    className="w-full h-10 px-3 bg-surface-container-low rounded-xl text-xs text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={editSaving}
+                className="w-full h-11 mt-1 rounded-xl bg-primary text-on-primary font-bold text-xs shadow-md hover:brightness-105 disabled:opacity-60"
+              >
+                {editSaving ? "Menyimpan..." : "Simpan Perubahan"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Ganti Foto Kendaraan */}
+      {photoEditVehicle && (
+        <ImageEditorModal
+          title={`Ganti Foto ${photoEditVehicle.brand} ${photoEditVehicle.model}`}
+          subtitle={`Plat ${photoEditVehicle.licensePlate} • Upload foto kendaraan Anda sendiri`}
+          currentImageUrl={photoEditVehicle.imageUrl || DEFAULT_VEHICLE_IMAGE}
+          defaultImageUrl={DEFAULT_VEHICLE_IMAGE}
+          aspect="vehicle"
+          onSave={handleSaveVehiclePhoto}
+          onClose={() => setPhotoEditVehicle(null)}
+        />
       )}
 
       {/* Mobile Customer Bottom Nav (Auto hidden on desktop via md:hidden) */}

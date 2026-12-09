@@ -265,6 +265,35 @@ export class SupabaseService {
     return [];
   }
 
+  /**
+   * Update user profile picture (avatarUrl) in Supabase
+   */
+  public static async updateUserAvatar(
+    userId: string,
+    avatarUrl: string
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/User?id=eq.${encodeURIComponent(userId)}`, {
+        method: "PATCH",
+        headers: this.getHeaders(),
+        body: JSON.stringify({
+          avatarUrl,
+          updatedAt: new Date().toISOString(),
+        }),
+      });
+      if (!res.ok) {
+        const errText = await res.text();
+        console.warn("[Supabase] updateUserAvatar warning:", res.status, errText);
+        return { success: false, error: errText };
+      }
+      return { success: true };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Network error";
+      console.warn("[Supabase] updateUserAvatar error:", msg);
+      return { success: false, error: msg };
+    }
+  }
+
   // =========================================================================
   // VEHICLE METHODS
   // =========================================================================
@@ -404,6 +433,46 @@ export class SupabaseService {
     } catch (err) {
       console.warn("[Supabase] setActiveVehicle error:", err);
       return false;
+    }
+  }
+
+  /**
+   * Update vehicle details / imageUrl in Supabase
+   */
+  public static async updateVehicle(
+    vehicleId: string,
+    updates: {
+      brand?: string;
+      model?: string;
+      year?: number;
+      licensePlate?: string;
+      color?: string;
+      odometerKm?: number;
+      imageUrl?: string;
+    }
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const res = await fetch(
+        `${SUPABASE_URL}/rest/v1/Vehicle?id=eq.${encodeURIComponent(vehicleId)}`,
+        {
+          method: "PATCH",
+          headers: this.getHeaders(),
+          body: JSON.stringify({
+            ...updates,
+            updatedAt: new Date().toISOString(),
+          }),
+        }
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        console.warn("[Supabase] updateVehicle warning:", res.status, errText);
+        return { success: false, error: errText };
+      }
+      return { success: true };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Network error";
+      console.warn("[Supabase] updateVehicle error:", msg);
+      return { success: false, error: msg };
     }
   }
 

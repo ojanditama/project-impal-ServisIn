@@ -1,18 +1,11 @@
 "use client";
 
 import { useState, useEffect, Suspense } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import AppNavbar from "@/components/AppNavbar";
 import { PaymentController } from "@/controllers/PaymentController";
 import { dbStore } from "@/lib/store";
-
-const BANK_VAS: Record<string, { bank: string; prefix: string; name: string }> = {
-  bca: { bank: "BCA", prefix: "8277", name: "BCA Virtual Account" },
-  mandiri: { bank: "Mandiri", prefix: "8960", name: "Mandiri Bill / VA" },
-  bri: { bank: "BRI", prefix: "1280", name: "BRIVA" },
-  bni: { bank: "BNI", prefix: "9881", name: "BNI Virtual Account" },
-};
+import { startMidtransSnapPayment } from "@/lib/midtrans-client";
 
 function PaymentContent() {
   const router = useRouter();
@@ -24,23 +17,19 @@ function PaymentContent() {
   const [couponApplied, setCouponApplied] = useState(true);
   const [loading, setLoading] = useState(false);
   const [paidSuccess, setPaidSuccess] = useState(false);
+  const [gatewayError, setGatewayError] = useState("");
+  const [pendingTx, setPendingTx] = useState<{
+    midtransOrderId: string;
+    redirectUrl: string;
+    message: string;
+  } | null>(null);
+  const [midtransMode, setMidtransMode] = useState<string>("Midtrans Snap");
 
   // Wallet State
   const [walletBalance, setWalletBalance] = useState<number>(650000);
   const [showPinModal, setShowPinModal] = useState(false);
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
-
-  // QRIS Modal State
-  const [showQrisModal, setShowQrisModal] = useState(false);
-  const [qrisCountdown, setQrisCountdown] = useState(899); // 14m 59s
-
-  // VA Modal State
-  const [showVaModal, setShowVaModal] = useState(false);
-  const [selectedBank, setSelectedBank] = useState<"bca" | "mandiri" | "bri" | "bni">("bca");
-  const [generatedVa, setGeneratedVa] = useState("");
-  const [copiedVa, setCopiedVa] = useState(false);
-  const [copiedAmount, setCopiedAmount] = useState(false);
 
   // Top Up Modal State (if wallet balance is insufficient)
   const [showTopUpModal, setShowTopUpModal] = useState(false);
@@ -52,58 +41,131 @@ function PaymentContent() {
   const discount = couponApplied ? 40000 : 0;
   const finalTotal = baseTotal - discount;
 
-  // Sync wallet balance on mount
+  // Sync wallet balance & Midtrans gateway status on mount
   useEffect(() => {
-    setWalletBalance(dbStore.getCustomerBalance());
+    let active = true;
+    const init = async () => {
+      if (!active) return;
+      setWalletBalance(dbStore.getCustomerBalance());
+      try {
+        const res = await fetch("/api/payments/midtrans");
+        const data = await res.json();
+        if (!active) return;
+        if (data?.configured) {
+          setMidtransMode(
+            data.isProduction ? "Midtrans Production" : "Midtrans Sandbox"
+          );
+        } else {
+          setMidtransMode("Midtrans Belum Terkonfigurasi");
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Generate dynamic random VA when opening VA or changing bank
-  useEffect(() => {
-    const bankInfo = BANK_VAS[selectedBank];
-    const randomSuffix = Math.floor(10000000 + Math.random() * 90000000).toString();
-    const formatted = `${bankInfo.prefix} ${randomSuffix.slice(0, 4)} ${randomSuffix.slice(4, 8)}`;
-    setGeneratedVa(formatted);
-  }, [selectedBank, showVaModal]);
-
-  // Countdown timer for QRIS
-  useEffect(() => {
-    if (!showQrisModal) return;
-    const interval = setInterval(() => {
-      setQrisCountdown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [showQrisModal]);
-
-  const formatCountdown = (seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-  };
-
-  const handleCopyVa = () => {
-    navigator.clipboard?.writeText(generatedVa.replace(/\s/g, ""));
-    setCopiedVa(true);
-    setTimeout(() => setCopiedVa(false), 2000);
-  };
-
-  const handleCopyAmount = () => {
-    navigator.clipboard?.writeText(finalTotal.toString());
-    setCopiedAmount(true);
-    setTimeout(() => setCopiedAmount(false), 2000);
-  };
-
-  // Main pay button click: branches into appropriate modal / flow
-  const handleInitiatePayment = () => {
-    if (paymentMethod === "qris") {
-      setShowQrisModal(true);
-    } else if (paymentMethod === "va") {
-      setShowVaModal(true);
-    } else if (paymentMethod === "wallet") {
+  // Main pay button click: Wallet uses PIN modal, all online channels use Real Midtrans Snap
+  const handleInitiatePayment = async () => {
+    setGatewayError("");
+    if (paymentMethod === "wallet") {
       setPin("");
       setPinError("");
       setShowPinModal(true);
-    } else if (paymentMethod === "cc") {
-      executeCompletePayment("cc");
+      return;
+    }
+
+    setLoading(true);
+    const currentUser = dbStore.getCurrentUser();
+    try {
+      await startMidtransSnapPayment(
+        {
+          orderId,
+          amount: finalTotal,
+          itemName: `ServisIn Order #${orderId}`,
+          paymentMethod,
+          customerDetails: {
+            name: currentUser.name,
+            email: currentUser.email,
+            phone: currentUser.phone,
+          },
+        },
+        {
+          onSuccess: async (result) => {
+            await executeCompletePayment(
+              paymentMethod,
+              undefined,
+              result?.va_numbers?.[0]?.va_number
+            );
+          },
+          onPending: (result, midtransOrderId, redirectUrl) => {
+            setLoading(false);
+            setPendingTx({
+              midtransOrderId,
+              redirectUrl,
+              message:
+                result?.status_message ||
+                "Transaksi dibuat di Midtrans dan menunggu pembayaran Anda.",
+            });
+          },
+          onError: (msg) => {
+            setLoading(false);
+            setGatewayError(msg);
+          },
+          onClose: () => {
+            setLoading(false);
+          },
+        }
+      );
+    } catch (err: unknown) {
+      setLoading(false);
+      setGatewayError(
+        err instanceof Error
+          ? err.message
+          : "Gagal membuka pembayaran Midtrans Snap."
+      );
+    }
+  };
+
+  const handleCheckPendingStatus = async () => {
+    if (!pendingTx) return;
+    setLoading(true);
+    setGatewayError("");
+    try {
+      const res = await fetch(
+        `/api/payments/midtrans?orderId=${encodeURIComponent(
+          pendingTx.midtransOrderId
+        )}`
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || "Gagal memeriksa status Midtrans.");
+      }
+      const txStatus = data?.status?.transaction_status;
+      if (txStatus === "settlement" || txStatus === "capture") {
+        setPendingTx(null);
+        await executeCompletePayment(paymentMethod);
+      } else {
+        setLoading(false);
+        setPendingTx((prev) =>
+          prev
+            ? {
+                ...prev,
+                message: `Status transaksi Midtrans saat ini: ${String(
+                  txStatus || "pending"
+                ).toUpperCase()}. Selesaikan pembayaran terlebih dahulu lalu cek ulang.`,
+              }
+            : null
+        );
+      }
+    } catch (err: unknown) {
+      setLoading(false);
+      setGatewayError(
+        err instanceof Error ? err.message : "Gagal cek status Midtrans."
+      );
     }
   };
 
@@ -121,7 +183,7 @@ function PaymentContent() {
         orderId,
         amount: finalTotal,
         paymentMethod: method,
-        vaNumber: vaNum || generatedVa,
+        vaNumber: vaNum,
         pin: enteredPin,
       });
 
@@ -139,8 +201,7 @@ function PaymentContent() {
           orderId,
           amount: finalTotal,
           method: method.toUpperCase(),
-          vaNumber: vaNum || generatedVa,
-          qrisUrl: "/images/qris-servisin.jpg",
+          vaNumber: vaNum,
           status: "SETTLEMENT",
         }),
       }).catch(console.error);
@@ -152,12 +213,12 @@ function PaymentContent() {
 
       setLoading(false);
       setShowPinModal(false);
-      setShowQrisModal(false);
-      setShowVaModal(false);
       setPaidSuccess(true);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setLoading(false);
-      setPinError(err.message || "Gagal memproses pembayaran");
+      setPinError(
+        err instanceof Error ? err.message : "Gagal memproses pembayaran"
+      );
     }
   };
 
@@ -597,6 +658,49 @@ function PaymentContent() {
 
             {/* Submit Pay CTA */}
             <div className="flex flex-col gap-2">
+              {gatewayError && (
+                <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2">
+                  <span className="material-symbols-outlined text-red-600 flex-shrink-0" style={{ fontSize: 18 }}>
+                    error
+                  </span>
+                  <span>{gatewayError}</span>
+                </div>
+              )}
+
+              {pendingTx && (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex flex-col gap-2.5">
+                  <div className="flex items-start gap-2">
+                    <span className="material-symbols-outlined text-amber-600 flex-shrink-0" style={{ fontSize: 18 }}>
+                      schedule
+                    </span>
+                    <div>
+                      <strong className="block">Menunggu Pembayaran Midtrans ({pendingTx.midtransOrderId})</strong>
+                      <span className="text-[11px] text-amber-900">{pendingTx.message}</span>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCheckPendingStatus}
+                      disabled={loading}
+                      className="flex-1 h-9 rounded-xl bg-amber-500 text-amber-950 font-bold text-xs hover:brightness-105 disabled:opacity-60"
+                    >
+                      Cek Status Midtrans
+                    </button>
+                    {pendingTx.redirectUrl && (
+                      <a
+                        href={pendingTx.redirectUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 h-9 rounded-xl bg-white border border-amber-300 font-bold text-xs flex items-center justify-center hover:bg-amber-100"
+                      >
+                        Buka Midtrans
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <button
                 onClick={handleInitiatePayment}
                 disabled={loading}
@@ -610,13 +714,9 @@ function PaymentContent() {
                       lock
                     </span>
                     <span>
-                      {paymentMethod === "qris"
-                        ? "Tampilkan QRIS ServisIn"
-                        : paymentMethod === "va"
-                        ? "Lihat Virtual Account"
-                        : paymentMethod === "wallet"
+                      {paymentMethod === "wallet"
                         ? "Bayar via Wallet (PIN)"
-                        : "Bayar Sekarang"}{" "}
+                        : "Bayar via Midtrans Snap"}{" "}
                       • Rp {finalTotal.toLocaleString("id-ID")}
                     </span>
                   </>
@@ -627,7 +727,7 @@ function PaymentContent() {
                 <span className="material-symbols-outlined text-tertiary" style={{ fontSize: 16 }}>
                   lock
                 </span>
-                <span>Tersinkronisasi ke Database Supabase &amp; Enkripsi 256-bit</span>
+                <span>Terhubung ke {midtransMode} &amp; Tersinkronisasi ke Supabase</span>
               </div>
             </div>
           </div>
@@ -635,270 +735,7 @@ function PaymentContent() {
       </main>
 
       {/* ========================================================================= */}
-      {/* 1. QRIS MODAL WITH UPLOADED SERVISIN QRIS IMAGE                           */}
-      {/* ========================================================================= */}
-      {showQrisModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest max-w-sm w-full rounded-3xl p-5 shadow-2xl flex flex-col items-center gap-3 animate-in zoom-in-95 max-h-[92vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="w-full flex items-center justify-between pb-2 border-b border-surface-container-high/60">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary-container" style={{ fontSize: 22 }}>
-                  qr_code_2
-                </span>
-                <span className="font-headline-sm text-sm font-bold text-on-surface">
-                  QRIS ServisIn Resmi
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowQrisModal(false)}
-                className="w-8 h-8 rounded-full bg-surface-container-low flex items-center justify-center text-on-surface-variant hover:text-on-surface"
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
-                  close
-                </span>
-              </button>
-            </div>
-
-            {/* Countdown Strip */}
-            <div className="w-full bg-surface-container-low rounded-xl px-3 py-2 flex items-center justify-between">
-              <span className="text-xs text-on-surface-variant">Selesaikan dalam:</span>
-              <span className="font-mono font-bold text-xs text-primary-container flex items-center gap-1">
-                <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
-                  schedule
-                </span>
-                {formatCountdown(qrisCountdown)}
-              </span>
-            </div>
-
-            {/* Uploaded QRIS Image Display */}
-            <div className="w-full bg-white rounded-2xl p-3 border-2 border-primary-container/30 shadow-inner flex flex-col items-center">
-              <div className="relative w-full max-w-[260px] aspect-[3/4.2] rounded-xl overflow-hidden shadow-sm border border-neutral-200">
-                <img
-                  src="/images/qris-servisin.jpg"
-                  alt="QRIS ServisIn"
-                  className="w-full h-full object-contain bg-white"
-                />
-              </div>
-
-              <div className="mt-2 text-center">
-                <span className="font-bold text-xs text-neutral-900 block">
-                  SERVISIN INDONESIA
-                </span>
-                <span className="text-[10px] text-neutral-500 font-mono">
-                  NMID: ID1020038472910 • A01
-                </span>
-              </div>
-            </div>
-
-            {/* Amount confirmation card */}
-            <div className="w-full bg-surface-container-low rounded-xl p-3 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] text-on-surface-variant uppercase font-bold block">
-                  TOTAL TAGIHAN
-                </span>
-                <span className="font-headline-md text-base font-bold text-primary">
-                  Rp {finalTotal.toLocaleString("id-ID")}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={handleCopyAmount}
-                className="text-[11px] font-bold text-secondary bg-surface-container px-2.5 py-1.5 rounded-lg hover:brightness-95 flex items-center gap-1"
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
-                  content_copy
-                </span>
-                {copiedAmount ? "Tersalin!" : "Salin"}
-              </button>
-            </div>
-
-            {/* Instructions */}
-            <div className="w-full text-left text-[11px] text-on-surface-variant bg-surface-container-low/70 rounded-xl p-2.5 space-y-1">
-              <p className="font-bold text-on-surface text-[11px]">Cara Pembayaran:</p>
-              <ol className="list-decimal pl-4 space-y-0.5">
-                <li>Buka m-Banking (BCA, Mandiri, BRI, BNI) atau e-Wallet (GoPay, OVO, Dana).</li>
-                <li>Pilih menu <strong>Scan / Bayar QRIS</strong>.</li>
-                <li>Arahkan kamera ke kode QRIS di atas.</li>
-                <li>Periksa nominal tagihan Rp {finalTotal.toLocaleString("id-ID")}, masukkan PIN Anda.</li>
-              </ol>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="w-full flex flex-col gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => executeCompletePayment("qris")}
-                disabled={loading}
-                className="w-full h-12 rounded-xl bg-tertiary text-on-tertiary font-label-lg font-bold flex items-center justify-center gap-2 shadow-md hover:brightness-105 active:scale-[0.99] disabled:opacity-70"
-              >
-                {loading ? (
-                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                ) : (
-                  <>
-                    <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
-                      check_circle
-                    </span>
-                    <span>Saya Sudah Bayar</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowQrisModal(false)}
-                className="w-full h-10 rounded-xl bg-surface-container text-on-surface-variant font-label-md font-semibold text-xs hover:bg-surface-container-high"
-              >
-                Ganti Metode Lain
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 2. VIRTUAL ACCOUNT MODAL WITH DYNAMIC RANDOM VA NUMBERS                   */}
-      {/* ========================================================================= */}
-      {showVaModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest max-w-sm w-full rounded-3xl p-5 shadow-2xl flex flex-col gap-3 animate-in zoom-in-95 max-h-[92vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="w-full flex items-center justify-between pb-2 border-b border-surface-container-high/60">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-secondary" style={{ fontSize: 22 }}>
-                  account_balance
-                </span>
-                <span className="font-headline-sm text-sm font-bold text-on-surface">
-                  Transfer Virtual Account
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowVaModal(false)}
-                className="w-8 h-8 rounded-full bg-surface-container-low flex items-center justify-center text-on-surface-variant hover:text-on-surface"
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
-                  close
-                </span>
-              </button>
-            </div>
-
-            {/* Bank Selection Tabs */}
-            <div className="grid grid-cols-4 gap-1.5 bg-surface-container-low p-1 rounded-xl">
-              {(["bca", "mandiri", "bri", "bni"] as const).map((b) => (
-                <button
-                  key={b}
-                  type="button"
-                  onClick={() => setSelectedBank(b)}
-                  className={`py-1.5 rounded-lg text-xs font-bold uppercase transition-all ${
-                    selectedBank === b
-                      ? "bg-secondary text-on-secondary shadow-sm"
-                      : "text-on-surface-variant hover:text-on-surface"
-                  }`}
-                >
-                  {BANK_VAS[b].bank}
-                </button>
-              ))}
-            </div>
-
-            {/* VA Number Display Card */}
-            <div className="bg-surface-container-low rounded-2xl p-4 border border-surface-container-high flex flex-col gap-2">
-              <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">
-                NOMOR VIRTUAL ACCOUNT ({BANK_VAS[selectedBank].name})
-              </span>
-
-              <div className="flex items-center justify-between bg-surface-container-lowest rounded-xl p-3 border border-surface-container-high">
-                <span className="font-mono text-base font-bold text-on-surface tracking-wider">
-                  {generatedVa}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyVa}
-                  className="px-2.5 py-1.5 rounded-lg bg-secondary text-on-secondary font-label-sm text-xs font-bold flex items-center gap-1 hover:brightness-105"
-                >
-                  <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
-                    content_copy
-                  </span>
-                  {copiedVa ? "Tersalin!" : "Salin"}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between text-xs text-on-surface-variant pt-1">
-                <span>Atas Nama:</span>
-                <strong className="text-on-surface font-semibold">ServisIn - Order #{orderId}</strong>
-              </div>
-            </div>
-
-            {/* Amount Card */}
-            <div className="bg-surface-container-low rounded-xl p-3 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] text-on-surface-variant uppercase font-bold block">
-                  TOTAL TRANSFER TEPAT
-                </span>
-                <span className="font-headline-md text-base font-bold text-primary">
-                  Rp {finalTotal.toLocaleString("id-ID")}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={handleCopyAmount}
-                className="text-[11px] font-bold text-secondary bg-surface-container px-2.5 py-1.5 rounded-lg hover:brightness-95 flex items-center gap-1"
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
-                  content_copy
-                </span>
-                {copiedAmount ? "Tersalin!" : "Salin"}
-              </button>
-            </div>
-
-            {/* Step-by-step instructions */}
-            <div className="text-[11px] text-on-surface-variant bg-surface-container-low/70 rounded-xl p-3 space-y-1">
-              <p className="font-bold text-on-surface text-[11px]">
-                Petunjuk Transfer {BANK_VAS[selectedBank].bank}:
-              </p>
-              <ol className="list-decimal pl-4 space-y-0.5">
-                <li>Buka aplikasi Mobile Banking atau ATM {BANK_VAS[selectedBank].bank}.</li>
-                <li>Pilih menu <strong>Transfer &gt; Virtual Account</strong>.</li>
-                <li>Masukkan nomor VA <strong>{generatedVa.replace(/\s/g, "")}</strong>.</li>
-                <li>Periksa detail pembayaran dan konfirmasi transaksi.</li>
-              </ol>
-            </div>
-
-            {/* Action CTA */}
-            <div className="flex flex-col gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => executeCompletePayment("va", undefined, generatedVa)}
-                disabled={loading}
-                className="w-full h-12 rounded-xl bg-primary text-on-primary font-label-lg font-bold flex items-center justify-center gap-2 shadow-md hover:brightness-105 active:scale-[0.99] disabled:opacity-70"
-              >
-                {loading ? (
-                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                ) : (
-                  <>
-                    <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
-                      sync
-                    </span>
-                    <span>Saya Sudah Transfer (Cek Otomatis)</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowVaModal(false)}
-                className="w-full h-10 rounded-xl bg-surface-container text-on-surface-variant font-label-md font-semibold text-xs hover:bg-surface-container-high"
-              >
-                Kembali
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 3. SERVISIN WALLET 6-DIGIT PIN VERIFICATION MODAL                         */}
+      {/* SERVISIN WALLET 6-DIGIT PIN VERIFICATION MODAL                            */}
       {/* ========================================================================= */}
       {showPinModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">

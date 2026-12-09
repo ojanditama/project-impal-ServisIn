@@ -200,7 +200,8 @@ class ServisInDataStore {
         console.error("Error reading servisin_current_user:", e);
       }
     }
-    return this.users[0];
+    const allUsers = this.getUsers();
+    return allUsers[0] || this.users[0];
   }
 
   public setCurrentUser(user: User): void {
@@ -211,6 +212,39 @@ class ServisInDataStore {
         console.error("Error saving servisin_current_user:", e);
       }
     }
+  }
+
+  public updateUserAvatar(userId: string, avatarUrl: string): User | undefined {
+    const allUsers = this.getUsers();
+    let updatedUser: User | undefined;
+
+    const nextUsers = allUsers.map((u) => {
+      if (u.id === userId) {
+        const cloned = new User({ ...u, avatarUrl });
+        updatedUser = cloned;
+        return cloned;
+      }
+      return u;
+    });
+
+    this.users = nextUsers;
+
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("servisin_users", JSON.stringify(nextUsers));
+        const cur = this.getCurrentUser();
+        if (cur.id === userId) {
+          const updatedCur = new User({ ...cur, avatarUrl });
+          updatedUser = updatedCur;
+          localStorage.setItem("servisin_current_user", JSON.stringify(updatedCur));
+        }
+        window.dispatchEvent(new Event("servisin_profile_updated"));
+      } catch (e) {
+        console.error("Error updating user avatar:", e);
+      }
+    }
+
+    return updatedUser;
   }
 
   public findUserByPhoneOrEmail(identifier: string): User | undefined {
@@ -270,6 +304,71 @@ class ServisInDataStore {
       list.push(vehicle);
     }
     this.setVehicles(list);
+  }
+
+  public updateVehicle(
+    vehicleId: string,
+    updates: Partial<{
+      brand: string;
+      model: string;
+      year: number;
+      licensePlate: string;
+      color: string;
+      odometerKm: number;
+      imageUrl: string;
+    }>
+  ): Vehicle | undefined {
+    const list = this.getVehicles();
+    let updatedVehicle: Vehicle | undefined;
+
+    const nextList = list.map((v) => {
+      if (v.id === vehicleId) {
+        const cloned = new Vehicle({ ...v, ...updates });
+        updatedVehicle = cloned;
+        return cloned;
+      }
+      return v;
+    });
+
+    this.setVehicles(nextList);
+
+    if (typeof window !== "undefined") {
+      try {
+        if (updates.imageUrl) {
+          const rawOverrides = localStorage.getItem("servisin_vehicle_image_overrides");
+          const overrides: Record<string, string> = rawOverrides ? JSON.parse(rawOverrides) : {};
+          overrides[vehicleId] = updates.imageUrl;
+          localStorage.setItem("servisin_vehicle_image_overrides", JSON.stringify(overrides));
+        }
+        window.dispatchEvent(new Event("servisin_vehicles_updated"));
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    return updatedVehicle;
+  }
+
+  public syncRemoteVehicles(remoteList: Vehicle[]): Vehicle[] {
+    let overrides: Record<string, string> = {};
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem("servisin_vehicle_image_overrides");
+        if (raw) overrides = JSON.parse(raw);
+      } catch {
+        overrides = {};
+      }
+    }
+
+    const merged = remoteList.map((v) => {
+      if (overrides[v.id]) {
+        return new Vehicle({ ...v, imageUrl: overrides[v.id] });
+      }
+      return v;
+    });
+
+    this.setVehicles(merged);
+    return merged;
   }
 
   public setActiveVehicle(userId: string, vehicleId: string): void {

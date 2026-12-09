@@ -1,24 +1,69 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import MechanicBottomNav from "@/components/MechanicBottomNav";
+import ImageEditorModal from "@/components/ImageEditorModal";
 import { dbStore } from "@/lib/store";
+import { SupabaseService } from "@/lib/supabase";
+import { User } from "@/models/User";
+
+const DEFAULT_MECHANIC_AVATAR =
+  "https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=200&h=200&q=80";
 
 export default function MechanicProfilePage() {
   const router = useRouter();
-  const mechanic = dbStore.users.find((u) => u.role === "Mechanic") || {
-    name: "Bambang Sudiro",
-    email: "bambang.sudiro@servisin.id",
-    phone: "081377889900",
-    rating: 4.92,
-    avatarUrl:
-      "https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=200&h=200&q=80",
-  };
+  const [mechanic, setMechanic] = useState<User>(
+    () =>
+      dbStore.users.find((u) => u.role === "Mechanic") ||
+      new User({
+        id: "usr-mec-001",
+        name: "Bambang Sudiro",
+        email: "bambang.sudiro@servisin.id",
+        phone: "081377889900",
+        passwordHash: "password123",
+        role: "Mechanic",
+        status: "Active",
+        rating: 4.92,
+        avatarUrl: DEFAULT_MECHANIC_AVATAR,
+      })
+  );
 
   const wallet = dbStore.mechanicWallet;
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showAvatarModal, setShowAvatarModal] = useState(false);
+  const [avatarToast, setAvatarToast] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const loadMechanic = async () => {
+      const cur = dbStore.getCurrentUser();
+      const mech =
+        cur.role === "Mechanic"
+          ? cur
+          : dbStore.getUsers().find((u) => u.role === "Mechanic");
+      if (active && mech) {
+        setMechanic(mech);
+      }
+    };
+    void loadMechanic();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveAvatar = async (newAvatarUrl: string) => {
+    const updated = dbStore.updateUserAvatar(mechanic.id, newAvatarUrl);
+    if (updated) {
+      setMechanic(updated);
+    } else {
+      setMechanic(new User({ ...mechanic, avatarUrl: newAvatarUrl }));
+    }
+    await SupabaseService.updateUserAvatar(mechanic.id, newAvatarUrl);
+    setAvatarToast("Foto profil mitra berhasil diperbarui!");
+    setTimeout(() => setAvatarToast(""), 3500);
+  };
 
   const handleLogout = () => {
     if (typeof window !== "undefined") {
@@ -63,14 +108,41 @@ export default function MechanicProfilePage() {
       <div className="mt-3 bg-surface-container-lowest rounded-3xl p-5 border border-surface-container-high/60 shadow-sm flex flex-col items-center text-center gap-2 relative">
         <div className="relative">
           <img
-            src={mechanic.avatarUrl}
+            src={mechanic.avatarUrl || DEFAULT_MECHANIC_AVATAR}
             alt={mechanic.name}
             className="w-20 h-20 rounded-full object-cover ring-4 ring-primary-container/40 shadow-md"
           />
-          <span className="absolute bottom-0 right-0 w-6 h-6 rounded-full bg-tertiary text-white flex items-center justify-center text-xs font-bold ring-2 ring-surface">
-            ✓
-          </span>
+          <button
+            type="button"
+            onClick={() => setShowAvatarModal(true)}
+            title="Ganti Foto Profil"
+            className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center ring-2 ring-surface shadow-md hover:brightness-110 active:scale-95 transition-all"
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
+              photo_camera
+            </span>
+          </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setShowAvatarModal(true)}
+          className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
+        >
+          <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
+            edit
+          </span>
+          <span>Ganti Foto Profil</span>
+        </button>
+
+        {avatarToast && (
+          <div className="w-full px-3 py-1.5 rounded-xl bg-tertiary-fixed text-tertiary text-xs font-bold flex items-center justify-center gap-1.5">
+            <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+              check_circle
+            </span>
+            <span>{avatarToast}</span>
+          </div>
+        )}
 
         <div>
           <h2 className="font-headline-md text-lg font-bold text-on-surface mt-1">
@@ -291,6 +363,19 @@ export default function MechanicProfilePage() {
       )}
 
       </div>
+
+      {/* Profile Picture Editor Modal */}
+      {showAvatarModal && (
+        <ImageEditorModal
+          title="Ganti Foto Profil Mitra"
+          subtitle="Upload foto dari perangkat atau tempel URL gambar baru"
+          currentImageUrl={mechanic.avatarUrl || DEFAULT_MECHANIC_AVATAR}
+          defaultImageUrl={DEFAULT_MECHANIC_AVATAR}
+          aspect="avatar"
+          onSave={handleSaveAvatar}
+          onClose={() => setShowAvatarModal(false)}
+        />
+      )}
 
       {/* Bottom Nav */}
       <MechanicBottomNav />

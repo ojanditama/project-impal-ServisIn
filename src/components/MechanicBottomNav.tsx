@@ -1,10 +1,34 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { dbStore } from "@/lib/store";
 
 export default function MechanicBottomNav() {
   const pathname = usePathname();
+  const [mechanicAvatar, setMechanicAvatar] = useState(
+    "https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=120&h=120&q=80"
+  );
+
+  useEffect(() => {
+    const syncAvatar = () => {
+      const cur = dbStore.getCurrentUser();
+      const mech =
+        cur.role === "Mechanic"
+          ? cur
+          : dbStore.getUsers().find((u) => u.role === "Mechanic");
+      if (mech?.avatarUrl) {
+        setMechanicAvatar(mech.avatarUrl);
+      }
+    };
+    const timer = setTimeout(syncAvatar, 0);
+    window.addEventListener("servisin_profile_updated", syncAvatar);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("servisin_profile_updated", syncAvatar);
+    };
+  }, [pathname]);
 
   const isRadar = pathname === "/mechanic/dashboard";
   const isOrders = pathname === "/mechanic/orders";
@@ -92,7 +116,7 @@ export default function MechanicBottomNav() {
             </span>
             <Link href="/mechanic/profile">
               <img
-                src="https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=120&h=120&q=80"
+                src={mechanicAvatar}
                 alt="Mekanik"
                 className="w-8 h-8 rounded-full object-cover ring-2 ring-primary-container/40 hover:ring-primary transition-all"
               />

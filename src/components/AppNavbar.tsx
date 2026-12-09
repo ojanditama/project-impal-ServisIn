@@ -22,11 +22,22 @@ export default function AppNavbar({
   const router = useRouter();
   const [walletBalance, setWalletBalance] = useState<number>(650000);
   const [userTier, setUserTier] = useState<"Regular" | "VIP">("Regular");
-  const user = dbStore.users[0];
+  const [user, setUser] = useState(dbStore.users[0]);
 
   useEffect(() => {
-    setWalletBalance(dbStore.getCustomerBalance());
-    setUserTier(dbStore.getUserTier());
+    const syncUser = () => {
+      const cur = dbStore.getCurrentUser();
+      setUser(cur);
+      setWalletBalance(dbStore.getCustomerBalance());
+      setUserTier(dbStore.getUserTier(cur.id));
+    };
+
+    const timer = setTimeout(syncUser, 0);
+    window.addEventListener("servisin_profile_updated", syncUser);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("servisin_profile_updated", syncUser);
+    };
   }, [pathname]);
 
   const navLinks = [

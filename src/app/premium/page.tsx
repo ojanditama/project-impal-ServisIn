@@ -7,13 +7,7 @@ import AppNavbar from "@/components/AppNavbar";
 import CustomerBottomNav from "@/components/CustomerBottomNav";
 import { dbStore } from "@/lib/store";
 import { SupabaseService } from "@/lib/supabase";
-
-const BANK_VAS: Record<string, { bank: string; prefix: string; name: string }> = {
-  bca: { bank: "BCA", prefix: "8277", name: "BCA Virtual Account" },
-  mandiri: { bank: "Mandiri", prefix: "8960", name: "Mandiri Bill / VA" },
-  bri: { bank: "BRI", prefix: "1280", name: "BRIVA" },
-  bni: { bank: "BNI", prefix: "9881", name: "BNI Virtual Account" },
-};
+import { startMidtransSnapPayment } from "@/lib/midtrans-client";
 
 export default function PremiumUpgradePage() {
   const router = useRouter();
@@ -28,26 +22,29 @@ export default function PremiumUpgradePage() {
   const [pinError, setPinError] = useState("");
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
-
-  // VA State
-  const [selectedBank, setSelectedBank] = useState<"bca" | "mandiri" | "bri" | "bni">("bca");
-  const [generatedVa, setGeneratedVa] = useState("");
-  const [copiedVa, setCopiedVa] = useState(false);
+  const [pendingTx, setPendingTx] = useState<{
+    midtransOrderId: string;
+    redirectUrl: string;
+    message: string;
+  } | null>(null);
 
   // Pricing
   const planCost = selectedPlan === "annual" ? 468000 : 59000;
 
   useEffect(() => {
-    const tier = dbStore.getUserTier();
-    setIsAlreadyVip(tier === "VIP");
-    setWalletBalance(dbStore.getCustomerBalance());
+    let active = true;
+    const init = async () => {
+      const tier = dbStore.getUserTier();
+      const bal = dbStore.getCustomerBalance();
+      if (!active) return;
+      setIsAlreadyVip(tier === "VIP");
+      setWalletBalance(bal);
+    };
+    void init();
+    return () => {
+      active = false;
+    };
   }, []);
-
-  useEffect(() => {
-    const bankInfo = BANK_VAS[selectedBank];
-    const randomSuffix = Math.floor(10000000 + Math.random() * 90000000).toString();
-    setGeneratedVa(`${bankInfo.prefix} ${randomSuffix.slice(0, 4)} ${randomSuffix.slice(4, 8)}`);
-  }, [selectedBank, showPaymentModal]);
 
   const handleOpenPayment = () => {
     setPin("");
@@ -55,33 +52,11 @@ export default function PremiumUpgradePage() {
     setShowPaymentModal(true);
   };
 
-  const executeVipPayment = async () => {
-    setLoading(true);
-    setPinError("");
-
-    // 1. Verify wallet balance & PIN if using wallet
-    if (paymentMethod === "wallet") {
-      const curBal = dbStore.getCustomerBalance();
-      if (curBal < planCost) {
-        setPinError(`Saldo tidak cukup (Saldo: Rp ${curBal.toLocaleString("id-ID")}, Dibutuhkan: Rp ${planCost.toLocaleString("id-ID")}).`);
-        setLoading(false);
-        return;
-      }
-      if (pin !== "123456") {
-        setPinError("PIN ServisIn Wallet salah. Masukkan PIN yang benar (Default: 123456).");
-        setLoading(false);
-        return;
-      }
-      dbStore.deductCustomerWallet(planCost, "VIP-UPGRADE");
-      setWalletBalance(dbStore.getCustomerBalance());
-    }
-
-    // 2. Set User Tier to VIP locally & in localStorage
+  const finalizeVipUpgrade = async () => {
     const currentUser = dbStore.getCurrentUser();
     dbStore.setUserTier("VIP", currentUser.id);
     setIsAlreadyVip(true);
 
-    // 3. Persist to Supabase Database
     try {
       await SupabaseService.upgradeUserToVip(currentUser.id, selectedPlan);
     } catch (e) {
@@ -89,8 +64,129 @@ export default function PremiumUpgradePage() {
     }
 
     setLoading(false);
+    setPendingTx(null);
     setShowPaymentModal(false);
     setSuccess(true);
+  };
+
+  const handleCheckVipPending = async () => {
+    if (!pendingTx) return;
+    setLoading(true);
+    setPinError("");
+    try {
+      const res = await fetch(
+        `/api/payments/midtrans?orderId=${encodeURIComponent(
+          pendingTx.midtransOrderId
+        )}`
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || "Gagal mengecek status Midtrans.");
+      }
+      const txStatus = data?.status?.transaction_status;
+      if (txStatus === "settlement" || txStatus === "capture") {
+        await finalizeVipUpgrade();
+      } else {
+        setLoading(false);
+        setPendingTx((prev) =>
+          prev
+            ? {
+                ...prev,
+                message: `Status transaksi Midtrans: ${String(
+                  txStatus || "pending"
+                ).toUpperCase()}. Selesaikan pembayaran lalu cek ulang.`,
+              }
+            : null
+        );
+      }
+    } catch (err: unknown) {
+      setLoading(false);
+      setPinError(
+        err instanceof Error ? err.message : "Gagal mengecek status Midtrans."
+      );
+    }
+  };
+
+  const executeVipPayment = async () => {
+    setLoading(true);
+    setPinError("");
+    setPendingTx(null);
+
+    const currentUser = dbStore.getCurrentUser();
+
+    // 1. Verify wallet balance & PIN if using wallet
+    if (paymentMethod === "wallet") {
+      const curBal = dbStore.getCustomerBalance();
+      if (curBal < planCost) {
+        setPinError(
+          `Saldo tidak cukup (Saldo: Rp ${curBal.toLocaleString(
+            "id-ID"
+          )}, Dibutuhkan: Rp ${planCost.toLocaleString("id-ID")}).`
+        );
+        setLoading(false);
+        return;
+      }
+      if (pin !== "123456") {
+        setPinError(
+          "PIN ServisIn Wallet salah. Masukkan PIN yang benar (Default: 123456)."
+        );
+        setLoading(false);
+        return;
+      }
+      dbStore.deductCustomerWallet(planCost, "VIP-UPGRADE");
+      setWalletBalance(dbStore.getCustomerBalance());
+      await finalizeVipUpgrade();
+      return;
+    }
+
+    // 2. For QRIS / VA, process through Real Midtrans Snap
+    try {
+      await startMidtransSnapPayment(
+        {
+          orderId: `VIP-${selectedPlan.toUpperCase()}`,
+          amount: planCost,
+          itemName:
+            selectedPlan === "annual"
+              ? "ServisIn Priority VIP (1 Tahun)"
+              : "ServisIn Priority VIP (1 Bulan)",
+          paymentMethod,
+          customerDetails: {
+            name: currentUser.name,
+            email: currentUser.email,
+            phone: currentUser.phone,
+          },
+        },
+        {
+          onSuccess: async () => {
+            await finalizeVipUpgrade();
+          },
+          onPending: (result, midtransOrderId, redirectUrl) => {
+            setLoading(false);
+            setPendingTx({
+              midtransOrderId,
+              redirectUrl,
+              message:
+                result?.status_message ||
+                "Transaksi VIP dibuat di Midtrans dan menunggu pembayaran.",
+            });
+          },
+          onError: (msg) => {
+            setLoading(false);
+            setPinError(msg);
+          },
+          onClose: () => {
+            setLoading(false);
+          },
+        }
+      );
+    } catch (err: unknown) {
+      setLoading(false);
+      setPinError(
+        err instanceof Error
+          ? err.message
+          : "Gagal membuka pembayaran Midtrans Snap."
+      );
+    }
   };
 
   return (
@@ -623,49 +719,45 @@ export default function PremiumUpgradePage() {
               </div>
             )}
 
-            {paymentMethod === "qris" && (
-              <div className="bg-white rounded-xl p-3 border border-secondary/30 flex flex-col items-center">
-                <img
-                  src="/images/qris-servisin.jpg"
-                  alt="QRIS ServisIn"
-                  className="w-[200px] aspect-[3/4.2] object-contain"
-                />
-                <span className="text-[10px] text-neutral-500 font-mono mt-1">
-                  SERVISIN INDONESIA • NMID: ID1020038472910
+            {(paymentMethod === "qris" || paymentMethod === "va") && (
+              <div className="bg-secondary-fixed/40 rounded-xl p-3.5 border border-secondary/30 flex items-start gap-2.5 text-xs text-on-surface">
+                <span className="material-symbols-outlined text-secondary flex-shrink-0" style={{ fontSize: 20 }}>
+                  verified_user
                 </span>
+                <div>
+                  <strong className="block text-secondary">Terhubung ke Midtrans Snap Gateway</strong>
+                  <span className="text-[11px] text-on-surface-variant leading-snug block mt-0.5">
+                    Klik tombol di bawah untuk membuka pop-up resmi Midtrans (mendukung QRIS, GoPay, OVO, Dana, dan Virtual Account BCA/Mandiri/BRI/BNI).
+                  </span>
+                </div>
               </div>
             )}
 
-            {paymentMethod === "va" && (
-              <div className="bg-surface-container-low rounded-xl p-3 flex flex-col gap-2">
-                <div className="grid grid-cols-4 gap-1 bg-surface-container p-1 rounded-lg">
-                  {(["bca", "mandiri", "bri", "bni"] as const).map((b) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={() => setSelectedBank(b)}
-                      className={`py-1 text-[11px] font-bold rounded ${
-                        selectedBank === b ? "bg-secondary text-on-secondary" : "text-on-surface-variant"
-                      }`}
-                    >
-                      {BANK_VAS[b].bank}
-                    </button>
-                  ))}
+            {pendingTx && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex flex-col gap-2">
+                <div>
+                  <strong className="block">Menunggu Pembayaran ({pendingTx.midtransOrderId})</strong>
+                  <span className="text-[11px]">{pendingTx.message}</span>
                 </div>
-
-                <div className="flex items-center justify-between bg-surface-container-lowest p-2.5 rounded-lg border border-surface-container-high">
-                  <span className="font-mono text-sm font-bold text-on-surface">{generatedVa}</span>
+                <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(generatedVa.replace(/\s/g, ""));
-                      setCopiedVa(true);
-                      setTimeout(() => setCopiedVa(false), 2000);
-                    }}
-                    className="px-2 py-1 rounded bg-secondary text-on-secondary text-[11px] font-bold"
+                    onClick={handleCheckVipPending}
+                    disabled={loading}
+                    className="flex-1 h-8 rounded-lg bg-amber-500 text-amber-950 font-bold text-xs"
                   >
-                    {copiedVa ? "Tersalin!" : "Salin"}
+                    Cek Status Midtrans
                   </button>
+                  {pendingTx.redirectUrl && (
+                    <a
+                      href={pendingTx.redirectUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 h-8 rounded-lg bg-white border border-amber-300 font-bold text-xs flex items-center"
+                    >
+                      Buka Midtrans
+                    </a>
+                  )}
                 </div>
               </div>
             )}
