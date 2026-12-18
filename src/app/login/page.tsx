@@ -58,10 +58,10 @@ function LoginContent() {
         const cleanDigits = val.replace(/[^0-9]/g, "");
         if (isDigitsOnly && cleanDigits.length > 0) {
           if (cleanDigits.length < 12) {
-            return `Nomor WhatsApp kurang dari 10 digit (saat ini ${cleanDigits.length} digit).`;
+            return `Nomor WhatsApp kurang dari 12 digit (saat ini ${cleanDigits.length} digit).`;
           }
           if (cleanDigits.length > 12) {
-            return `Nomor WhatsApp lebih dari 10 digit (saat ini ${cleanDigits.length} digit, maksimal 10 digit).`;
+            return `Nomor WhatsApp lebih dari 12 digit (saat ini ${cleanDigits.length} digit, maksimal 10 digit).`;
           }
           return "";
         }
