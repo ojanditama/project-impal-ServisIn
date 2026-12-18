@@ -9,10 +9,12 @@ function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const registeredParam = searchParams.get("registered") === "1";
-  const initialRole = (searchParams.get("role") as "Customer" | "Mechanic" | "Admin") || "Customer";
+  const rawRoleParam = searchParams.get("role");
+  const initialRole: "Customer" | "Mechanic" =
+    rawRoleParam === "Mechanic" ? "Mechanic" : "Customer";
   const initialIdentifier = searchParams.get("identifier") || "";
 
-  const [role, setRole] = useState<"Customer" | "Mechanic" | "Admin">(initialRole);
+  const [role, setRole] = useState<"Customer" | "Mechanic">(initialRole);
   const [identifier, setIdentifier] = useState(initialIdentifier);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -36,7 +38,6 @@ function LoginContent() {
   const roleHints = {
     Customer: "Masuk untuk pesan montir darurat 24/7 dan jadwalkan servis berkala.",
     Mechanic: "Masuk ke sistem penerimaan order darurat & pelacakan rute montir.",
-    Admin: "Akses panel monitoring transaksi makro & verifikasi mitra teknisi.",
   };
 
   const validateLoginField = (fieldName: string, value: string): string => {
@@ -44,9 +45,7 @@ function LoginContent() {
       case "identifier": {
         const val = value.trim();
         if (!val) {
-          return role === "Admin"
-            ? "Email administrator wajib diisi tidak boleh kosong."
-            : "Nama, email, atau nomor WhatsApp wajib diisi tidak boleh kosong.";
+          return "Nama, email, atau nomor WhatsApp wajib diisi tidak boleh kosong.";
         }
 
         // 1. If it's an email (has @)
@@ -57,12 +56,12 @@ function LoginContent() {
         // 2. If it looks like a phone number (only digits, +, spaces, dashes)
         const isDigitsOnly = /^[0-9+\s-]+$/.test(val);
         const cleanDigits = val.replace(/[^0-9]/g, "");
-        if (isDigitsOnly && cleanDigits.length >= 8) {
-          if (cleanDigits.length < 11) {
-            return `Nomor WhatsApp kurang dari 11 digit (saat ini ${cleanDigits.length} digit).`;
+        if (isDigitsOnly && cleanDigits.length > 0) {
+          if (cleanDigits.length < 10) {
+            return `Nomor WhatsApp kurang dari 10 digit (saat ini ${cleanDigits.length} digit).`;
           }
-          if (cleanDigits.length > 11) {
-            return `Nomor WhatsApp lebih dari 11 digit (saat ini ${cleanDigits.length} digit, maksimal 11 digit).`;
+          if (cleanDigits.length > 10) {
+            return `Nomor WhatsApp lebih dari 10 digit (saat ini ${cleanDigits.length} digit, maksimal 10 digit).`;
           }
           return "";
         }
@@ -96,27 +95,11 @@ function LoginContent() {
     }
   };
 
-  const handleRoleChange = (selected: "Customer" | "Mechanic" | "Admin") => {
+  const handleRoleChange = (selected: "Customer" | "Mechanic") => {
     setRole(selected);
     setError("");
     setFieldErrors({});
     setSuccessMsg("");
-  };
-
-  const handleAutoFillDemo = (targetRole: "Customer" | "Mechanic" | "Admin") => {
-    setRole(targetRole);
-    if (targetRole === "Customer") {
-      setIdentifier("081298453210");
-      setPassword("password123");
-    } else if (targetRole === "Mechanic") {
-      setIdentifier("081377889900");
-      setPassword("password123");
-    } else {
-      setIdentifier("admin@servisin.id");
-      setPassword("admin123");
-    }
-    setFieldErrors({});
-    setError("");
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -151,10 +134,8 @@ function LoginContent() {
       if (res.success) {
         if (role === "Customer") {
           router.push("/dashboard");
-        } else if (role === "Mechanic") {
-          router.push("/mechanic/dashboard");
         } else {
-          router.push("/admin");
+          router.push("/mechanic/dashboard");
         }
       } else {
         setError(res.message);
@@ -231,21 +212,6 @@ function LoginContent() {
               </span>
               <span className="truncate">Mekanik</span>
             </button>
-
-            <button
-              onClick={() => handleRoleChange("Admin")}
-              type="button"
-              className={`flex-1 py-2.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition-all duration-200 font-label-md text-label-md ${
-                role === "Admin"
-                  ? "bg-surface-container-lowest text-primary shadow-sm font-semibold"
-                  : "text-on-surface-variant hover:text-on-surface"
-              }`}
-            >
-              <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
-                admin_panel_settings
-              </span>
-              <span className="truncate">Admin</span>
-            </button>
           </div>
 
           {/* Dynamic Role Context Hint */}
@@ -264,18 +230,6 @@ function LoginContent() {
             onSubmit={handleLogin}
             className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex flex-col gap-4 border border-surface-container-high/40"
           >
-            {/* Quick Demo Test Bar */}
-            <div className="flex items-center justify-between p-2 rounded-xl bg-surface-container-low text-xs border border-surface-container-high/60">
-              <span className="text-on-surface-variant font-medium">Uji Coba Cepat:</span>
-              <button
-                type="button"
-                onClick={() => handleAutoFillDemo(role)}
-                className="px-2.5 py-1 bg-surface-container-lowest text-primary font-bold rounded-lg border border-primary/20 hover:bg-primary-fixed/40 transition-colors"
-              >
-                Isi Otomatis Akun {role}
-              </button>
-            </div>
-
             {successMsg && (
               <div className="p-3 rounded-xl bg-emerald-100 text-emerald-900 text-body-sm flex items-center gap-2 border border-emerald-300">
                 <span className="material-symbols-outlined text-emerald-600">check_circle</span>
@@ -296,9 +250,7 @@ function LoginContent() {
                 className="font-label-md text-label-md text-on-surface flex items-center justify-between"
                 htmlFor="identifier-input"
               >
-                <span>
-                  {role === "Admin" ? "Email Administrator" : "Nama, Email, atau Nomor WhatsApp"}
-                </span>
+                <span>Nama, Email, atau Nomor WhatsApp</span>
                 <span className="text-secondary font-label-sm text-label-sm flex items-center gap-1">
                   Tanpa Angka/Simbol di Nama
                 </span>
@@ -324,7 +276,7 @@ function LoginContent() {
                     setTouched((prev) => ({ ...prev, identifier: true }));
                     setFieldErrors((prev) => ({ ...prev, identifier: validateLoginField("identifier", identifier) }));
                   }}
-                  placeholder={role === "Admin" ? "admin@servisin.id" : "Nama lengkap, 0812xxxx, atau email"}
+                  placeholder="Nama lengkap, 0812345678, atau email"
                   className={`w-full h-12 pl-11 pr-4 rounded-xl text-on-surface font-body-md text-body-md placeholder:text-on-surface-variant/60 focus:outline-none transition-all ${
                     touched.identifier && fieldErrors.identifier
                       ? "bg-error-container/10 border border-error ring-1 ring-error"

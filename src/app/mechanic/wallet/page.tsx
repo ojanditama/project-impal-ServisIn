@@ -1,26 +1,98 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import MechanicBottomNav from "@/components/MechanicBottomNav";
-import { dbStore } from "@/lib/store";
+import { dbStore, MechanicWalletData } from "@/lib/store";
+import { SupabaseService } from "@/lib/supabase";
+
+const DEFAULT_MECHANIC_AVATAR =
+  "https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=120&h=120&q=80";
 
 export default function MechanicWalletPage() {
   const [showBalance, setShowBalance] = useState(true);
   const [filter, setFilter] = useState<"all" | "completed" | "payout">("all");
   const [isPayoutModalOpen, setIsPayoutModalOpen] = useState(false);
-  const [payoutAmount, setPayoutAmount] = useState("500000");
+  const [payoutAmount, setPayoutAmount] = useState("50000");
   const [payoutSuccess, setPayoutSuccess] = useState(false);
-  const [balance, setBalance] = useState(1485000);
+  const [mechanicId, setMechanicId] = useState("usr-mec-001");
+  const [mechanicName, setMechanicName] = useState("Mitra Mekanik");
+  const [mechanicAvatar, setMechanicAvatar] = useState(DEFAULT_MECHANIC_AVATAR);
+  const [walletData, setWalletData] = useState<MechanicWalletData>(() =>
+    dbStore.getMechanicWalletData("usr-mec-001")
+  );
+
+  useEffect(() => {
+    const curUser = dbStore.getCurrentUser();
+    const mech =
+      curUser.role === "Mechanic"
+        ? curUser
+        : dbStore.getUsers().find((u) => u.role === "Mechanic");
+    const targetId = mech?.id || "usr-mec-001";
+
+    const syncWallet = () => {
+      setMechanicId(targetId);
+      if (mech?.name) setMechanicName(mech.name);
+      if (mech?.avatarUrl) setMechanicAvatar(mech.avatarUrl);
+      setWalletData(dbStore.getMechanicWalletData(targetId));
+    };
+
+    syncWallet();
+
+    // Sync from Supabase Wallet if available
+    const syncRemote = () => {
+      SupabaseService.getWallet(targetId)
+        .then((remote) => {
+          if (remote && typeof remote.balance === "number") {
+            const local = dbStore.getMechanicWalletData(targetId);
+            if (remote.balance > local.balance) {
+              const updated = { ...local, balance: remote.balance };
+              setWalletData(updated);
+            }
+          }
+        })
+        .catch(() => {});
+    };
+    syncRemote();
+
+    const interval = setInterval(() => {
+      syncWallet();
+      syncRemote();
+    }, 2500);
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key?.includes("servisin")) {
+        syncWallet();
+      }
+    };
+
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("servisin_mechanic_wallet_updated", syncWallet);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("servisin_mechanic_wallet_updated", syncWallet);
+    };
+  }, []);
+
+  const balance = walletData.balance;
+
+  const filteredTransactions = walletData.history.filter((tx) => {
+    if (filter === "completed") return tx.type === "EARNING";
+    if (filter === "payout") return tx.type === "PAYOUT";
+    return true;
+  });
 
   const handleWithdraw = (e: React.FormEvent) => {
     e.preventDefault();
     const amount = Number(payoutAmount);
-    if (amount > balance) {
-      alert("Saldo tidak mencukupi");
+    const res = dbStore.withdrawMechanicWallet(mechanicId, amount);
+    if (!res.success) {
+      alert(res.message || "Saldo tidak mencukupi");
       return;
     }
-    setBalance((prev) => prev - amount);
+    setWalletData(res.wallet);
     setIsPayoutModalOpen(false);
     setPayoutSuccess(true);
   };
@@ -53,7 +125,7 @@ export default function MechanicWalletPage() {
             BNSP
           </span>
           <img
-            src="https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=120&h=120&q=80"
+            src={mechanicAvatar}
             alt="Mekanik"
             className="w-8 h-8 rounded-full object-cover ring-2 ring-primary-container/40"
           />
@@ -68,8 +140,8 @@ export default function MechanicWalletPage() {
           <div className="flex items-center gap-3">
             <div className="relative">
               <img
-                src="https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=120&h=120&q=80"
-                alt="Bambang"
+                src={mechanicAvatar}
+                alt={mechanicName}
                 className="w-11 h-11 rounded-full object-cover"
               />
               <span className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-tertiary text-white flex items-center justify-center text-[9px]">
@@ -79,7 +151,7 @@ export default function MechanicWalletPage() {
             <div>
               <div className="flex items-center gap-1.5">
                 <h2 className="font-label-lg text-label-lg font-bold text-on-surface">
-                  Bambang S.
+                  {mechanicName}
                 </h2>
                 <span className="text-tertiary text-xs">✓</span>
               </div>
@@ -148,7 +220,9 @@ export default function MechanicWalletPage() {
               </span>
               Dalam Pengerjaan (ESCROW)
             </span>
-            <span className="font-bold text-amber-300 font-mono">Rp 165.000</span>
+            <span className="font-bold text-amber-300 font-mono">
+              Rp {walletData.escrow.toLocaleString("id-ID")}
+            </span>
           </div>
 
           {/* Action buttons */}
@@ -211,21 +285,35 @@ export default function MechanicWalletPage() {
                 TARGET HARIAN
               </span>
               <span className="font-label-lg text-label-lg font-bold text-on-surface">
-                4 dari 5 Order Selesai
+                {walletData.dailyCompleted} dari {walletData.dailyTarget} Order Selesai
               </span>
             </div>
             <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-              +Rp 50.000
+              +Rp {walletData.todayEarnings.toLocaleString("id-ID")}
             </span>
           </div>
 
           <div className="w-full h-2 bg-surface-container rounded-full overflow-hidden">
-            <div className="h-full bg-emerald-500 rounded-full w-4/5"></div>
+            <div
+              className="h-full bg-emerald-500 rounded-full transition-all duration-500"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.round((walletData.dailyCompleted / Math.max(1, walletData.dailyTarget)) * 100)
+                )}%`,
+              }}
+            ></div>
           </div>
 
           <div className="flex items-center justify-between text-[11px] text-on-surface-variant">
-            <span className="text-tertiary font-semibold">✓ 80% Tercapai</span>
-            <span>Tinggal 1 order lagi hari ini!</span>
+            <span className="text-tertiary font-semibold">
+              ✓ {Math.min(100, Math.round((walletData.dailyCompleted / Math.max(1, walletData.dailyTarget)) * 100))}% Tercapai
+            </span>
+            <span>
+              {walletData.dailyCompleted >= walletData.dailyTarget
+                ? "Target harian tercapai!"
+                : `Butuh ${walletData.dailyTarget - walletData.dailyCompleted} order lagi hari ini`}
+            </span>
           </div>
         </div>
 
@@ -334,7 +422,7 @@ export default function MechanicWalletPage() {
                 : "bg-surface-container-low text-on-surface"
             }`}
           >
-            Semua (28)
+            Semua ({walletData.history.length})
           </button>
           <button
             type="button"
@@ -362,113 +450,66 @@ export default function MechanicWalletPage() {
 
         {/* Transactions list */}
         <div className="flex flex-col gap-2">
-          {/* Item 1 */}
-          <div className="bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-high/60 shadow-sm flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-tertiary-fixed text-tertiary flex items-center justify-center flex-shrink-0">
-                <span className="material-symbols-outlined" style={{ fontSize: 22 }}>
-                  bolt
-                </span>
-              </div>
-              <div>
-                <h4 className="font-label-md text-label-md font-bold text-on-surface">
-                  Jumper Aki Darurat
-                </h4>
-                <span className="text-[11px] text-on-surface-variant block">
-                  Toyota Innova • Hari ini, 11:20 WIB
-                </span>
-                <span className="text-[10px] text-tertiary font-semibold">✓ Sukses Ditarik</span>
-              </div>
-            </div>
-
-            <div className="text-right">
-              <span className="font-headline-sm text-sm font-bold text-tertiary block">
-                +Rp 165.000
+          {filteredTransactions.length === 0 ? (
+            <div className="bg-surface-container-lowest p-6 rounded-2xl border border-dashed border-surface-container-high text-center flex flex-col items-center gap-2">
+              <span className="material-symbols-outlined text-3xl text-on-surface-variant">
+                account_balance_wallet
               </span>
-              <span className="text-[10px] text-on-surface-variant">Fee Bersih</span>
-            </div>
-          </div>
-
-          {/* Item 2 */}
-          <div className="bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-high/60 shadow-sm flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-secondary-fixed text-secondary flex items-center justify-center flex-shrink-0">
-                <span className="material-symbols-outlined" style={{ fontSize: 22 }}>
-                  tune
-                </span>
-              </div>
-              <div>
-                <h4 className="font-label-md text-label-md font-bold text-on-surface">
-                  Servis Berkala &amp; Tune-Up
-                </h4>
-                <span className="text-[11px] text-on-surface-variant block">
-                  Avanza Veloz • Kemarin, 15:40 WIB
-                </span>
-                <span className="text-[10px] text-secondary font-semibold">✓ Selesai &amp; Dinilai ★5</span>
-              </div>
-            </div>
-
-            <div className="text-right">
-              <span className="font-headline-sm text-sm font-bold text-tertiary block">
-                +Rp 240.000
+              <span className="text-xs font-bold text-on-surface">
+                Belum Ada Transaksi Dompet
               </span>
-              <span className="text-[10px] text-on-surface-variant">Fee Bersih</span>
+              <p className="text-[11px] text-on-surface-variant max-w-sm">
+                Saldo dompet mekanik dimulai dari Rp 0 dan akan bertambah otomatis ketika pelanggan menyelesaikan pembayaran servis.
+              </p>
             </div>
-          </div>
+          ) : (
+            filteredTransactions.map((tx) => (
+              <div
+                key={tx.id}
+                className="bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-high/60 shadow-sm flex items-center justify-between"
+              >
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                      tx.type === "EARNING"
+                        ? "bg-tertiary-fixed text-tertiary"
+                        : "bg-surface-container text-on-surface"
+                    }`}
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: 22 }}>
+                      {tx.type === "EARNING" ? "payments" : "outbox"}
+                    </span>
+                  </div>
+                  <div>
+                    <h4 className="font-label-md text-label-md font-bold text-on-surface">
+                      {tx.description}
+                    </h4>
+                    <span className="text-[11px] text-on-surface-variant block">
+                      {tx.timestamp}
+                    </span>
+                    <span className="text-[10px] text-tertiary font-semibold">
+                      {tx.type === "EARNING" ? "✓ Pembayaran Pelanggan Masuk" : "✓ Penarikan Dana"}
+                    </span>
+                  </div>
+                </div>
 
-          {/* Item 3 */}
-          <div className="bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-high/60 shadow-sm flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-primary-fixed text-primary-container flex items-center justify-center flex-shrink-0">
-                <span className="material-symbols-outlined" style={{ fontSize: 22 }}>
-                  tire_repair
-                </span>
+                <div className="text-right">
+                  <span
+                    className={`font-headline-sm text-sm font-bold block ${
+                      tx.type === "EARNING" ? "text-tertiary" : "text-on-surface"
+                    }`}
+                  >
+                    {tx.type === "EARNING"
+                      ? `+Rp ${tx.amount.toLocaleString("id-ID")}`
+                      : `-Rp ${Math.abs(tx.amount).toLocaleString("id-ID")}`}
+                  </span>
+                  <span className="text-[10px] text-on-surface-variant">
+                    {tx.type === "EARNING" ? "Pendapatan Jasa" : "Payout"}
+                  </span>
+                </div>
               </div>
-              <div>
-                <h4 className="font-label-md text-label-md font-bold text-on-surface">
-                  Ganti Ban Tubeless Panggilan
-                </h4>
-                <span className="text-[11px] text-on-surface-variant block">
-                  Honda Brio • Kemarin, 09:15 WIB
-                </span>
-                <span className="text-[10px] text-tertiary font-semibold">✓ Selesai</span>
-              </div>
-            </div>
-
-            <div className="text-right">
-              <span className="font-headline-sm text-sm font-bold text-tertiary block">
-                +Rp 80.000
-              </span>
-              <span className="text-[10px] text-on-surface-variant">Fee Bersih</span>
-            </div>
-          </div>
-
-          {/* Item 4: Payout */}
-          <div className="bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-high/60 shadow-sm flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-surface-container text-on-surface flex items-center justify-center flex-shrink-0">
-                <span className="material-symbols-outlined" style={{ fontSize: 22 }}>
-                  outbox
-                </span>
-              </div>
-              <div>
-                <h4 className="font-label-md text-label-md font-bold text-on-surface">
-                  Tarik Saldo ke Rekening BCA
-                </h4>
-                <span className="text-[11px] text-on-surface-variant block">
-                  Trx #WD-9942 • 2 hari lalu
-                </span>
-                <span className="text-[10px] text-tertiary font-semibold">✓ Berhasil Terkirim</span>
-              </div>
-            </div>
-
-            <div className="text-right">
-              <span className="font-headline-sm text-sm font-bold text-on-surface block">
-                -Rp 750.000
-              </span>
-              <span className="text-[10px] text-tertiary font-semibold">Bebas Admin</span>
-            </div>
-          </div>
+            ))
+          )}
         </div>
       </div>
 

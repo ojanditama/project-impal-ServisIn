@@ -43,10 +43,11 @@ export class PaymentController {
     newBalance?: number;
   }> {
     const { orderId, amount, paymentMethod, vaNumber, pin } = options;
+    const curUser = dbStore.getCurrentUser();
 
     // 1. If method is wallet, verify balance and PIN
     if (paymentMethod === "wallet") {
-      const currentBalance = dbStore.getCustomerBalance();
+      const currentBalance = dbStore.getCustomerBalance(curUser.id);
       if (currentBalance < amount) {
         return {
           success: false,
@@ -61,15 +62,29 @@ export class PaymentController {
         };
       }
 
-      // Deduct balance
-      dbStore.deductCustomerWallet(amount, orderId);
+      // Deduct balance from customer wallet
+      dbStore.deductCustomerWallet(amount, orderId, curUser.id);
     }
 
-    // 2. Update local order status
-    const order = dbStore.orders.find((o) => o.id === orderId);
+    // 2. Update local order status & credit assigned mechanic wallet
+    const orders = dbStore.getOrders();
+    const order = orders.find((o) => o.id === orderId);
     if (order) {
       order.updateStatus("Paid");
+      dbStore.updateOrderStatus(orderId, "Paid");
     }
+
+    const activeMechanic =
+      dbStore.getUsers().find((u) => u.role === "Mechanic" && u.id === order?.mechanicId) ||
+      dbStore.getUsers().find((u) => u.role === "Mechanic");
+    const mechanicId = order?.mechanicId || activeMechanic?.id || "usr-mec-001";
+
+    dbStore.creditMechanicWallet(
+      mechanicId,
+      amount,
+      orderId,
+      order?.serviceType || "Pembayaran Jasa Servis"
+    );
 
     // 3. Persist to Supabase Database
     try {
@@ -88,15 +103,32 @@ export class PaymentController {
 
     return {
       success: true,
-      message: "Pembayaran berhasil diproses dan disimpan ke database.",
-      newBalance: dbStore.getCustomerBalance(),
+      message: "Pembayaran berhasil diproses dan saldo diteruskan ke dompet mekanik.",
+      newBalance: dbStore.getCustomerBalance(curUser.id),
     };
   }
 
-  public static handleWebhookCallback(orderId: string, transactionStatus: string): boolean {
-    const order = dbStore.orders.find((o) => o.id === orderId);
-    if (order && (transactionStatus === "settlement" || transactionStatus === "capture")) {
-      order.updateStatus("Paid");
+  public static handleWebhookCallback(
+    orderId: string,
+    transactionStatus: string,
+    grossAmount?: number
+  ): boolean {
+    const order = dbStore.getOrders().find((o) => o.id === orderId);
+    if (transactionStatus === "settlement" || transactionStatus === "capture") {
+      if (order) {
+        order.updateStatus("Paid");
+        dbStore.updateOrderStatus(orderId, "Paid");
+      }
+      const creditAmount = grossAmount || order?.totalCost || 0;
+      if (creditAmount > 0) {
+        const mechanicId = order?.mechanicId || "usr-mec-001";
+        dbStore.creditMechanicWallet(
+          mechanicId,
+          creditAmount,
+          orderId,
+          order?.serviceType || "Pembayaran Midtrans"
+        );
+      }
       return true;
     }
     return false;

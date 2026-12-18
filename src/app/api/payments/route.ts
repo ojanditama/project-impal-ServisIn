@@ -14,10 +14,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Update in-memory dbStore
-    const order = dbStore.orders.find((o) => o.id === orderId);
+    // 1. Update in-memory dbStore & credit mechanic wallet if settled
+    const order = dbStore.getOrders().find((o) => o.id === orderId);
     if (order) {
       order.updateStatus("Paid");
+      dbStore.updateOrderStatus(orderId, "Paid");
+    }
+    if ((status || "SETTLEMENT") === "SETTLEMENT" && !String(orderId).startsWith("VIP-")) {
+      const mechanicId = order?.mechanicId || "usr-mec-001";
+      dbStore.creditMechanicWallet(
+        mechanicId,
+        Number(amount),
+        orderId,
+        order?.serviceType || "Pembayaran Servis"
+      );
     }
 
     // 2. Persist to Supabase

@@ -20,7 +20,7 @@ export default function AppNavbar({
 }: AppNavbarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const [walletBalance, setWalletBalance] = useState<number>(650000);
+  const [walletBalance, setWalletBalance] = useState<number>(0);
   const [userTier, setUserTier] = useState<"Regular" | "VIP">("Regular");
   const [user, setUser] = useState(dbStore.users[0]);
 
@@ -28,15 +28,17 @@ export default function AppNavbar({
     const syncUser = () => {
       const cur = dbStore.getCurrentUser();
       setUser(cur);
-      setWalletBalance(dbStore.getCustomerBalance());
+      setWalletBalance(dbStore.getCustomerBalance(cur.id));
       setUserTier(dbStore.getUserTier(cur.id));
     };
 
     const timer = setTimeout(syncUser, 0);
     window.addEventListener("servisin_profile_updated", syncUser);
+    window.addEventListener("servisin_wallet_updated", syncUser);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("servisin_profile_updated", syncUser);
+      window.removeEventListener("servisin_wallet_updated", syncUser);
     };
   }, [pathname]);
 

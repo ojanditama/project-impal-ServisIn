@@ -26,7 +26,8 @@ function PaymentContent() {
   const [midtransMode, setMidtransMode] = useState<string>("Midtrans Snap");
 
   // Wallet State
-  const [walletBalance, setWalletBalance] = useState<number>(650000);
+  const [walletBalance, setWalletBalance] = useState<number>(0);
+  const [orderCost, setOrderCost] = useState<number>(510000);
   const [showPinModal, setShowPinModal] = useState(false);
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
@@ -37,16 +38,21 @@ function PaymentContent() {
   const [topUpSuccess, setTopUpSuccess] = useState(false);
 
   // Financial calculations
-  const baseTotal = 510000;
-  const discount = couponApplied ? 40000 : 0;
-  const finalTotal = baseTotal - discount;
+  const baseTotal = orderCost;
+  const discount = couponApplied ? Math.min(40000, Math.max(0, baseTotal - 10000)) : 0;
+  const finalTotal = Math.max(10000, baseTotal - discount);
 
-  // Sync wallet balance & Midtrans gateway status on mount
+  // Sync wallet balance & order cost & Midtrans gateway status on mount
   useEffect(() => {
     let active = true;
     const init = async () => {
       if (!active) return;
-      setWalletBalance(dbStore.getCustomerBalance());
+      const cur = dbStore.getCurrentUser();
+      setWalletBalance(dbStore.getCustomerBalance(cur.id));
+      const foundOrder = dbStore.getOrders().find((o) => o.id === orderId);
+      if (foundOrder && foundOrder.totalCost > 0) {
+        setOrderCost(foundOrder.totalCost);
+      }
       try {
         const res = await fetch("/api/payments/midtrans");
         const data = await res.json();
@@ -231,7 +237,8 @@ function PaymentContent() {
   };
 
   const handleTopUpConfirm = () => {
-    const updated = dbStore.topUpCustomerWallet(topUpAmount, "Top Up Instan");
+    const cur = dbStore.getCurrentUser();
+    const updated = dbStore.topUpCustomerWallet(topUpAmount, "Top Up Instan", cur.id);
     setWalletBalance(updated);
     setTopUpSuccess(true);
     setTimeout(() => {

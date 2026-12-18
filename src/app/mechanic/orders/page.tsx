@@ -18,35 +18,43 @@ export default function MechanicOrdersPage() {
 
   useEffect(() => {
     // 1. Local orders
-    refreshOrders();
+    const initialTimer = setTimeout(refreshOrders, 0);
+    const sessionStartedAt = Date.now() - 2 * 60 * 1000;
 
-    // 2. Poll & sync from Supabase
+    // 2. Poll & sync recent orders from Supabase
     const interval = setInterval(() => {
       refreshOrders();
       SupabaseService.getOrders()
         .then((sbOrders) => {
           if (Array.isArray(sbOrders) && sbOrders.length > 0) {
+            const localIds = new Set(dbStore.getOrders().map((o) => o.id));
             sbOrders.forEach((so) => {
-              dbStore.addOrder(
-                new ServiceOrder({
-                  id: so.id,
-                  customerId: so.customerId,
-                  mechanicId: so.mechanicId,
-                  vehicleId: so.vehicleId,
-                  serviceType: so.serviceType,
-                  status: so.status,
-                  totalCost: so.totalCost,
-                  isEmergency: so.isEmergency,
-                  isVIP: so.isVIP,
-                  locationCoord: {
-                    lat: so.pickupLat,
-                    lng: so.pickupLng,
-                    address: so.pickupAddress,
-                  },
-                  items: so.itemsJson || [],
-                  notes: so.diagnosticNotes || "",
-                })
-              );
+              const createdMs = so.createdAt ? new Date(so.createdAt).getTime() : 0;
+              const isRecentDispatch =
+                createdMs >= sessionStartedAt &&
+                (so.status === "DISPATCHED" || so.status === "PENDING");
+              if (localIds.has(so.id) || isRecentDispatch) {
+                dbStore.addOrder(
+                  new ServiceOrder({
+                    id: so.id,
+                    customerId: so.customerId,
+                    mechanicId: so.mechanicId,
+                    vehicleId: so.vehicleId,
+                    serviceType: so.serviceType,
+                    status: so.status,
+                    totalCost: so.totalCost,
+                    isEmergency: so.isEmergency,
+                    isVIP: so.isVIP,
+                    locationCoord: {
+                      lat: so.pickupLat,
+                      lng: so.pickupLng,
+                      address: so.pickupAddress,
+                    },
+                    items: so.itemsJson || [],
+                    notes: so.diagnosticNotes || "",
+                  })
+                );
+              }
             });
             refreshOrders();
           }
@@ -62,6 +70,7 @@ export default function MechanicOrdersPage() {
     window.addEventListener("storage", onStorage);
 
     return () => {
+      clearTimeout(initialTimer);
       clearInterval(interval);
       window.removeEventListener("storage", onStorage);
     };
@@ -114,8 +123,9 @@ export default function MechanicOrdersPage() {
           </div>
         ) : (
           orders.map((ord) => {
-            const customer = dbStore.users.find((u) => u.id === ord.customerId) || dbStore.users[0];
-            const vehicle = dbStore.vehicles.find((v) => v.id === ord.vehicleId) || dbStore.vehicles[0];
+            const customer =
+              dbStore.getUsers().find((u) => u.id === ord.customerId) || dbStore.users[0];
+            const vehicle = dbStore.getVehicles().find((v) => v.id === ord.vehicleId);
 
             return (
               <div
@@ -135,7 +145,7 @@ export default function MechanicOrdersPage() {
                   </div>
                   <span
                     className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
-                      ord.status === "Completed"
+                      ord.status === "Completed" || ord.status === "Paid"
                         ? "bg-tertiary-fixed text-tertiary"
                         : ord.status === "Cancelled"
                         ? "bg-error-container text-error"
@@ -151,9 +161,15 @@ export default function MechanicOrdersPage() {
                     {ord.serviceType}
                   </h3>
                   <div className="flex items-center gap-2 text-[11px] text-on-surface-variant mt-1">
-                    <span className="font-semibold text-on-surface">{customer.name}</span>
+                    <span className="font-semibold text-on-surface">
+                      {customer?.name || "Pelanggan ServisIn"}
+                    </span>
                     <span>•</span>
-                    <span className="font-mono">{vehicle.brand} {vehicle.model} ({vehicle.licensePlate})</span>
+                    <span className="font-mono">
+                      {vehicle
+                        ? `${vehicle.brand} ${vehicle.model} (${vehicle.licensePlate})`
+                        : "Kendaraan Pelanggan"}
+                    </span>
                   </div>
                   <p className="font-body-sm text-[11px] text-on-surface-variant mt-1">
                     📍 {ord.locationCoord.address}

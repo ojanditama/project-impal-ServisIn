@@ -18,26 +18,29 @@ const DEFAULT_CUSTOMER_AVATAR =
 export default function CustomerProfilePage() {
   const router = useRouter();
   const [user, setUser] = useState<User>(dbStore.users[0]);
-  const [activeVeh, setActiveVeh] = useState<Vehicle | undefined>(dbStore.vehicles[0]);
+  const [activeVeh, setActiveVeh] = useState<Vehicle | undefined>(undefined);
+  const [vehicleCount, setVehicleCount] = useState<number>(0);
 
   const [userTier, setUserTier] = useState<"Regular" | "VIP">("Regular");
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [avatarToast, setAvatarToast] = useState("");
-  const [walletBalance, setWalletBalance] = useState(650000);
+  const [walletBalance, setWalletBalance] = useState(0);
 
   useEffect(() => {
     let active = true;
     const loadProfile = async () => {
       const cur = dbStore.getCurrentUser();
       const tier = dbStore.getUserTier(cur.id);
-      const bal = dbStore.getCustomerBalance();
+      const bal = dbStore.getCustomerBalance(cur.id);
+      const vehs = dbStore.getVehicles(cur.id);
       const veh = dbStore.getActiveVehicle(cur.id);
       if (!active) return;
       setUser(cur);
       setUserTier(tier);
       setWalletBalance(bal);
-      if (veh) setActiveVeh(veh);
+      setVehicleCount(vehs.length);
+      setActiveVeh(veh);
     };
     void loadProfile();
     return () => {
@@ -160,7 +163,7 @@ export default function CustomerProfilePage() {
                     GARASI AKTIF
                   </span>
                   <span className="text-sm font-bold text-on-surface mt-0.5 block">
-                    {dbStore.vehicles.length} Kendaraan
+                    {vehicleCount} Kendaraan
                   </span>
                 </div>
               </div>
@@ -254,7 +257,12 @@ export default function CustomerProfilePage() {
                     Garansi ServisIn {userTier === "VIP" ? "365 Hari" : "30 Hari"} Sedang Aktif
                   </h3>
                   <p className="text-xs md:text-sm text-on-surface-variant mt-0.5">
-                    Kendaraan Terproteksi: <strong>{activeVeh?.model} ({activeVeh?.licensePlate})</strong>
+                    Kendaraan Terproteksi:{" "}
+                    <strong>
+                      {activeVeh
+                        ? `${activeVeh.model} (${activeVeh.licensePlate})`
+                        : "Belum ada kendaraan terdaftar"}
+                    </strong>
                   </p>
                 </div>
               </div>
@@ -284,7 +292,7 @@ export default function CustomerProfilePage() {
                     <div>
                       <span>Garasi Kendaraan</span>
                       <span className="text-xs font-normal text-on-surface-variant block">
-                        Kelola data motor, mobil, dan buku servis digital ({dbStore.vehicles.length} Unit)
+                        Kelola data motor, mobil, dan buku servis digital ({vehicleCount} Unit)
                       </span>
                     </div>
                   </div>
@@ -369,26 +377,6 @@ export default function CustomerProfilePage() {
                       <span>Riwayat Transaksi &amp; E-Faktur</span>
                       <span className="text-xs font-normal text-on-surface-variant block">
                         Pantau pembayaran servis, unduh bukti transaksi resmi PDF
-                      </span>
-                    </div>
-                  </div>
-                  <span className="material-symbols-outlined text-on-surface-variant" style={{ fontSize: 20 }}>
-                    chevron_right
-                  </span>
-                </Link>
-
-                <Link
-                  href="/admin"
-                  className="p-4 flex items-center justify-between hover:bg-surface-container-low transition-colors"
-                >
-                  <div className="flex items-center gap-3.5 text-sm font-bold text-primary">
-                    <span className="material-symbols-outlined text-primary" style={{ fontSize: 22 }}>
-                      admin_panel_settings
-                    </span>
-                    <div>
-                      <span>Buka Admin Control Hub</span>
-                      <span className="text-xs font-normal text-on-surface-variant block">
-                        Superadmin dispatch monitor, manajemen mekanik, dan laporan keuangan
                       </span>
                     </div>
                   </div>

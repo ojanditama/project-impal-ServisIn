@@ -88,7 +88,7 @@ export class AuthController {
       email: data.email || `${data.phone}@servisin.id`,
       passwordHash: data.password,
       role: data.role,
-      status: data.role === "Mechanic" ? "Pending" : "Active",
+      status: "Active",
       tier: "Regular",
     });
 
@@ -101,7 +101,7 @@ export class AuthController {
       user: newUser,
       message:
         data.role === "Mechanic"
-          ? "Pendaftaran berhasil! Akun teknisi tersinkronkan ke Supabase dan sedang diverifikasi."
+          ? "Pendaftaran berhasil! Akun teknisi tersinkronkan ke Supabase dan siap digunakan."
           : "Pendaftaran berhasil! Akun tersinkronkan ke Supabase. Selamat datang di ServisIn.",
     };
   }
@@ -109,7 +109,7 @@ export class AuthController {
   public static async handleLogin(credentials: {
     identifier: string;
     password: string;
-    role: "Customer" | "Mechanic" | "Admin";
+    role: "Customer" | "Mechanic";
   }): Promise<{ success: boolean; user?: User; message: string }> {
     // 1. Check local store first (by name, email, or phone)
     const cleanIdent = credentials.identifier.trim().toLowerCase();
@@ -128,7 +128,7 @@ export class AuthController {
         const sbUser = await SupabaseService.findUser(credentials.identifier, credentials.role);
         if (sbUser) {
           const roleMapped: UserRole =
-            sbUser.role === "MECHANIC" ? "Mechanic" : sbUser.role === "ADMIN" ? "Admin" : "Customer";
+            sbUser.role === "MECHANIC" ? "Mechanic" : "Customer";
           const statusMapped: UserStatus =
             sbUser.status === "PENDING"
               ? "Pending"
@@ -169,14 +169,6 @@ export class AuthController {
 
     if (!user.login(credentials.password)) {
       return { success: false, message: "Kata sandi yang Anda masukkan salah." };
-    }
-
-    if (user.role === "Mechanic" && user.status === "Pending") {
-      return {
-        success: false,
-        message:
-          "Akun mekanik Anda masih dalam proses verifikasi dokumen BNSP/KTP oleh Admin.",
-      };
     }
 
     // Save as active logged-in user

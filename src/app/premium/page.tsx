@@ -13,7 +13,7 @@ export default function PremiumUpgradePage() {
   const router = useRouter();
   const [selectedPlan, setSelectedPlan] = useState<"annual" | "monthly">("annual");
   const [isAlreadyVip, setIsAlreadyVip] = useState(false);
-  const [walletBalance, setWalletBalance] = useState(650000);
+  const [walletBalance, setWalletBalance] = useState(0);
 
   // Payment states
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -34,8 +34,9 @@ export default function PremiumUpgradePage() {
   useEffect(() => {
     let active = true;
     const init = async () => {
-      const tier = dbStore.getUserTier();
-      const bal = dbStore.getCustomerBalance();
+      const cur = dbStore.getCurrentUser();
+      const tier = dbStore.getUserTier(cur.id);
+      const bal = dbStore.getCustomerBalance(cur.id);
       if (!active) return;
       setIsAlreadyVip(tier === "VIP");
       setWalletBalance(bal);
@@ -116,7 +117,7 @@ export default function PremiumUpgradePage() {
 
     // 1. Verify wallet balance & PIN if using wallet
     if (paymentMethod === "wallet") {
-      const curBal = dbStore.getCustomerBalance();
+      const curBal = dbStore.getCustomerBalance(currentUser.id);
       if (curBal < planCost) {
         setPinError(
           `Saldo tidak cukup (Saldo: Rp ${curBal.toLocaleString(
@@ -133,8 +134,8 @@ export default function PremiumUpgradePage() {
         setLoading(false);
         return;
       }
-      dbStore.deductCustomerWallet(planCost, "VIP-UPGRADE");
-      setWalletBalance(dbStore.getCustomerBalance());
+      dbStore.deductCustomerWallet(planCost, "VIP-UPGRADE", currentUser.id);
+      setWalletBalance(dbStore.getCustomerBalance(currentUser.id));
       await finalizeVipUpgrade();
       return;
     }

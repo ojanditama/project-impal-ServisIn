@@ -30,7 +30,7 @@ export default function MechanicProfilePage() {
       })
   );
 
-  const wallet = dbStore.mechanicWallet;
+  const [wallet, setWallet] = useState(() => dbStore.getMechanicWalletData(mechanic.id));
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [avatarToast, setAvatarToast] = useState("");
@@ -45,6 +45,7 @@ export default function MechanicProfilePage() {
           : dbStore.getUsers().find((u) => u.role === "Mechanic");
       if (active && mech) {
         setMechanic(mech);
+        setWallet(dbStore.getMechanicWalletData(mech.id));
       }
     };
     void loadMechanic();
@@ -69,6 +70,8 @@ export default function MechanicProfilePage() {
     if (typeof window !== "undefined") {
       localStorage.removeItem("servisin_auth_token");
       localStorage.removeItem("servisin_active_role");
+      localStorage.removeItem("servisin_current_user");
+      localStorage.removeItem("servisin_active_vehicle_id");
     }
     setShowLogoutModal(false);
     router.push("/login");
@@ -303,7 +306,7 @@ export default function MechanicProfilePage() {
               <span className="material-symbols-outlined text-tertiary" style={{ fontSize: 20 }}>
                 support_agent
               </span>
-              <span>Hubungi Dispatcher Pusat (Admin)</span>
+              <span>Hubungi Pusat Bantuan ServisIn</span>
             </div>
             <span className="material-symbols-outlined text-on-surface-variant" style={{ fontSize: 18 }}>
               chevron_right

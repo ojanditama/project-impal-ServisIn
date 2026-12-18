@@ -31,12 +31,12 @@ function MechanicNavigationContent() {
   }, [orderId]);
 
   const customer = order
-    ? dbStore.users.find((u) => u.id === order.customerId) || dbStore.users[0]
+    ? dbStore.getUsers().find((u) => u.id === order.customerId) || dbStore.users[0]
     : dbStore.users[0];
 
   const vehicle = order
-    ? dbStore.vehicles.find((v) => v.id === order.vehicleId) || dbStore.vehicles[0]
-    : dbStore.vehicles[0];
+    ? dbStore.getVehicles().find((v) => v.id === order.vehicleId)
+    : undefined;
 
   const handleStepAction = () => {
     if (currentStep === 2) {
@@ -233,10 +233,12 @@ function MechanicNavigationContent() {
               <span className="material-symbols-outlined text-secondary" style={{ fontSize: 18 }}>
                 directions_car
               </span>
-              <span>{vehicle.brand} {vehicle.model}</span>
+              <span>
+                {vehicle ? `${vehicle.brand} ${vehicle.model}` : "Kendaraan Pelanggan"}
+              </span>
             </div>
             <span className="px-2 py-0.5 bg-slate-900 text-white font-mono font-bold text-[10px] rounded">
-              {vehicle.licensePlate}
+              {vehicle?.licensePlate || "-"}
             </span>
           </div>
 

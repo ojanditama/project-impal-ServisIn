@@ -13,9 +13,13 @@ export default function MechanicDashboardPage() {
   const [isOnline, setIsOnline] = useState(true);
   const [countdown, setCountdown] = useState(30);
   const [hasIncoming, setHasIncoming] = useState(false);
-  const [activeOrder, setActiveOrder] = useState<any>(null);
+  const [activeOrder, setActiveOrder] = useState<ServiceOrder | null>(null);
+  const [walletStats, setWalletStats] = useState(() => dbStore.getMechanicWalletData());
+  const [mechanicAvatar, setMechanicAvatar] = useState(
+    "https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=120&h=120&q=80"
+  );
 
-  const checkIncomingOrders = () => {
+  const checkIncomingOrders = (currentActiveId?: string) => {
     const orders = dbStore.getOrders();
     // Prioritize active incoming dispatch requests (Dispatched / Pending)
     const incoming = orders.find(
@@ -23,74 +27,100 @@ export default function MechanicDashboardPage() {
     );
 
     if (incoming) {
-      if (!activeOrder || activeOrder.id !== incoming.id) {
+      if (!currentActiveId || currentActiveId !== incoming.id) {
         setActiveOrder(incoming);
         setHasIncoming(true);
         setCountdown(30);
       }
     } else {
-      // If there are no pending dispatches, check if there's an ongoing accepted order
+      setHasIncoming(false);
       const ongoing = orders.find(
         (o) => o.status === "Accepted" || o.status === "Arrived" || o.status === "InProgress"
       );
-      if (ongoing) {
-        setActiveOrder(ongoing);
-        // Do not force dispatch alert popup for already accepted orders, but keep activeOrder reference
-      }
+      setActiveOrder(ongoing || null);
     }
   };
 
   useEffect(() => {
-    // 1. Initial check
-    checkIncomingOrders();
+    const curUser = dbStore.getCurrentUser();
+    const mech =
+      curUser.role === "Mechanic"
+        ? curUser
+        : dbStore.getUsers().find((u) => u.role === "Mechanic");
+    const mechId = mech?.id || "usr-mec-001";
 
-    // 2. Poll every 2.5s for new incoming orders from customer
+    const syncWallet = () => {
+      if (mech?.avatarUrl) {
+        setMechanicAvatar(mech.avatarUrl);
+      }
+      setWalletStats(dbStore.getMechanicWalletData(mechId));
+    };
+
+    const initialTimer = setTimeout(() => {
+      syncWallet();
+      checkIncomingOrders(activeOrder?.id);
+    }, 0);
+
+    const sessionStartedAt = Date.now() - 2 * 60 * 1000;
+
+    // Poll every 2.5s for new incoming orders created by customers
     const interval = setInterval(() => {
-      checkIncomingOrders();
+      checkIncomingOrders(activeOrder?.id);
+      syncWallet();
 
-      // Sync latest orders from Supabase in background
+      // Sync recent orders from Supabase in background (ignore stale historical test orders)
       SupabaseService.getOrders()
         .then((sbOrders) => {
           if (Array.isArray(sbOrders) && sbOrders.length > 0) {
+            const localIds = new Set(dbStore.getOrders().map((o) => o.id));
             sbOrders.forEach((so) => {
-              dbStore.addOrder(
-                new ServiceOrder({
-                  id: so.id,
-                  customerId: so.customerId,
-                  mechanicId: so.mechanicId,
-                  vehicleId: so.vehicleId,
-                  serviceType: so.serviceType,
-                  status: so.status,
-                  totalCost: so.totalCost,
-                  isEmergency: so.isEmergency,
-                  isVIP: so.isVIP,
-                  locationCoord: {
-                    lat: so.pickupLat,
-                    lng: so.pickupLng,
-                    address: so.pickupAddress,
-                  },
-                  items: so.itemsJson || [],
-                  notes: so.diagnosticNotes || "",
-                })
-              );
+              const createdMs = so.createdAt ? new Date(so.createdAt).getTime() : 0;
+              const isRecentDispatch =
+                createdMs >= sessionStartedAt &&
+                (so.status === "DISPATCHED" || so.status === "PENDING");
+              if (localIds.has(so.id) || isRecentDispatch) {
+                dbStore.addOrder(
+                  new ServiceOrder({
+                    id: so.id,
+                    customerId: so.customerId,
+                    mechanicId: so.mechanicId,
+                    vehicleId: so.vehicleId,
+                    serviceType: so.serviceType,
+                    status: so.status,
+                    totalCost: so.totalCost,
+                    isEmergency: so.isEmergency,
+                    isVIP: so.isVIP,
+                    locationCoord: {
+                      lat: so.pickupLat,
+                      lng: so.pickupLng,
+                      address: so.pickupAddress,
+                    },
+                    items: so.itemsJson || [],
+                    notes: so.diagnosticNotes || "",
+                  })
+                );
+              }
             });
-            checkIncomingOrders();
+            checkIncomingOrders(activeOrder?.id);
           }
         })
         .catch(() => {});
     }, 2500);
 
-    // 3. Instant cross-tab storage listener
     const onStorage = (e: StorageEvent) => {
       if (e.key?.includes("servisin")) {
-        checkIncomingOrders();
+        checkIncomingOrders(activeOrder?.id);
+        syncWallet();
       }
     };
     window.addEventListener("storage", onStorage);
+    window.addEventListener("servisin_mechanic_wallet_updated", syncWallet);
 
     return () => {
+      clearTimeout(initialTimer);
       clearInterval(interval);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("servisin_mechanic_wallet_updated", syncWallet);
     };
   }, [activeOrder?.id]);
 
@@ -121,12 +151,12 @@ export default function MechanicDashboardPage() {
   };
 
   const customer = activeOrder
-    ? dbStore.users.find((u) => u.id === activeOrder.customerId) || dbStore.users[0]
-    : dbStore.users[0];
+    ? dbStore.getUsers().find((u) => u.id === activeOrder.customerId) || dbStore.users[0]
+    : null;
 
   const vehicle = activeOrder
-    ? dbStore.vehicles.find((v) => v.id === activeOrder.vehicleId) || dbStore.vehicles[0]
-    : dbStore.vehicles[0];
+    ? dbStore.getVehicles().find((v) => v.id === activeOrder.vehicleId) || null
+    : null;
 
   return (
     <div className="w-full min-h-screen bg-surface flex flex-col pb-20 md:pb-8 selection:bg-primary-fixed selection:text-on-primary-fixed relative">
@@ -165,7 +195,7 @@ export default function MechanicDashboardPage() {
           </button>
           <Link href="/mechanic/profile" className="relative">
             <img
-              src="https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=120&h=120&q=80"
+              src={mechanicAvatar}
               alt="Mekanik"
               className="w-9 h-9 rounded-full object-cover ring-2 ring-primary-container/40"
             />
@@ -230,6 +260,23 @@ export default function MechanicDashboardPage() {
           </div>
         )}
 
+        {/* Empty Radar State when no customer has ordered */}
+        {isOnline && (!hasIncoming || !activeOrder) && (
+          <div className="bg-surface-container-lowest rounded-2xl p-6 border border-dashed border-surface-container-high text-center flex flex-col items-center gap-2">
+            <div className="w-12 h-12 rounded-2xl bg-secondary-fixed text-secondary flex items-center justify-center">
+              <span className="material-symbols-outlined" style={{ fontSize: 26 }}>
+                radar
+              </span>
+            </div>
+            <h3 className="font-headline-sm text-sm font-bold text-on-surface">
+              Belum Ada Pesanan Masuk
+            </h3>
+            <p className="text-xs text-on-surface-variant max-w-md leading-relaxed">
+              Radar Anda aktif. Pesanan baru akan muncul secara otomatis di sini begitu pelanggan membuat permintaan servis.
+            </p>
+          </div>
+        )}
+
         {/* Incoming Emergency Dispatch Card */}
         {isOnline && hasIncoming && activeOrder && (
           <div className="bg-surface-container-lowest rounded-2xl border-2 border-primary-container shadow-xl overflow-hidden flex flex-col animate-in zoom-in-95">
@@ -256,7 +303,7 @@ export default function MechanicDashboardPage() {
                     {activeOrder.serviceType.toUpperCase()}
                   </span>
                   <h3 className="font-headline-sm text-headline-sm font-bold text-on-surface mt-1">
-                    {vehicle.brand} {vehicle.model}
+                    {vehicle ? `${vehicle.brand} ${vehicle.model}` : "Kendaraan Pelanggan"}
                   </h3>
                 </div>
 
@@ -283,16 +330,16 @@ export default function MechanicDashboardPage() {
                   </div>
                   <div>
                     <span className="font-label-md text-label-md font-bold text-on-surface block">
-                      {customer.name}
+                      {customer?.name || "Pelanggan ServisIn"}
                     </span>
                     <span className="text-[11px] text-on-surface-variant font-mono">
-                      {vehicle.licensePlate} • {vehicle.color || "Standar"}
+                      {vehicle?.licensePlate || "-"} • {vehicle?.color || "Standar"}
                     </span>
                   </div>
                 </div>
 
                 <a
-                  href={`tel:${customer.phone}`}
+                  href={`tel:${customer?.phone || ""}`}
                   className="w-9 h-9 rounded-xl bg-surface-container-lowest flex items-center justify-center text-secondary shadow-sm hover:scale-105"
                 >
                   <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
@@ -371,13 +418,13 @@ export default function MechanicDashboardPage() {
                   Pendapatan Bersih
                 </span>
                 <span className="font-headline-lg text-headline-lg font-bold text-on-surface">
-                  Rp 485.000
+                  Rp {walletStats.todayEarnings.toLocaleString("id-ID")}
                 </span>
                 <span className="text-xs text-tertiary font-semibold flex items-center gap-1 mt-0.5">
                   <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
                     check_circle
                   </span>
-                  3 pesanan selesai tuntas
+                  {walletStats.dailyCompleted} pesanan selesai &amp; terbayar
                 </span>
               </div>
 
@@ -397,7 +444,7 @@ export default function MechanicDashboardPage() {
                   schedule
                 </span>
                 <span className="font-headline-sm text-sm font-bold text-on-surface block mt-0.5">
-                  5j 20m
+                  {walletStats.hoursOnline}
                 </span>
                 <span className="text-[10px] text-on-surface-variant">Jam Online</span>
               </div>
@@ -407,7 +454,7 @@ export default function MechanicDashboardPage() {
                   verified
                 </span>
                 <span className="font-headline-sm text-sm font-bold text-on-surface block mt-0.5">
-                  98%
+                  {walletStats.acceptanceRate}
                 </span>
                 <span className="text-[10px] text-on-surface-variant">Rasio Terima</span>
               </div>
@@ -417,96 +464,11 @@ export default function MechanicDashboardPage() {
                   star
                 </span>
                 <span className="font-headline-sm text-sm font-bold text-on-surface block mt-0.5">
-                  4.9<span className="text-xs font-normal text-on-surface-variant">/5.0</span>
+                  {walletStats.rating}<span className="text-xs font-normal text-on-surface-variant">/5.0</span>
                 </span>
-                <span className="text-[10px] text-on-surface-variant">142 Ulasan</span>
+                <span className="text-[10px] text-on-surface-variant">Rating Mitra</span>
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* Order Potensial Sekitar */}
-        <div className="flex flex-col gap-2.5 pb-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-secondary" style={{ fontSize: 20 }}>
-                explore
-              </span>
-              <h3 className="font-headline-sm text-headline-sm font-bold text-on-surface">
-                Order Potensial Sekitar
-              </h3>
-            </div>
-            <span className="px-2 py-0.5 rounded-full bg-secondary-fixed text-secondary font-bold text-[10px]">
-              2 Tersedia
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {/* Item 1 */}
-          <div
-            onClick={() => router.push("/mechanic/navigation")}
-            className="bg-surface-container-lowest p-3.5 rounded-2xl border border-surface-container-high/60 shadow-sm flex items-center justify-between cursor-pointer hover:shadow-md transition-all"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-primary-fixed text-primary-container flex items-center justify-center flex-shrink-0">
-                <span className="material-symbols-outlined" style={{ fontSize: 22 }}>
-                  tune
-                </span>
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h4 className="font-label-md text-label-md font-bold text-on-surface">
-                    Tune Up &amp; Ganti Oli
-                  </h4>
-                  <span className="text-xs font-bold text-primary">Rp 120.000</span>
-                </div>
-                <span className="text-[11px] text-on-surface-variant block">
-                  Honda CR-V Turbo • Garasi Rumah
-                </span>
-                <div className="flex items-center gap-2 text-[10px] text-on-surface-variant mt-0.5">
-                  <span className="text-secondary font-semibold">📍 2.8 km (Kuningan Barat)</span>
-                  <span>•</span>
-                  <span>Fleksibel (1 Jam lagi)</span>
-                </div>
-              </div>
-            </div>
-            <span className="material-symbols-outlined text-on-surface-variant" style={{ fontSize: 20 }}>
-              chevron_right
-            </span>
-          </div>
-
-          {/* Item 2 */}
-          <div
-            onClick={() => router.push("/mechanic/navigation")}
-            className="bg-surface-container-lowest p-3.5 rounded-2xl border border-surface-container-high/60 shadow-sm flex items-center justify-between cursor-pointer hover:shadow-md transition-all"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-secondary-fixed text-secondary flex items-center justify-center flex-shrink-0">
-                <span className="material-symbols-outlined" style={{ fontSize: 22 }}>
-                  tire_repair
-                </span>
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h4 className="font-label-md text-label-md font-bold text-on-surface">
-                    Tambal Ban Tubeless Darurat
-                  </h4>
-                  <span className="text-xs font-bold text-primary">Rp 85.000</span>
-                </div>
-                <span className="text-[11px] text-on-surface-variant block">
-                  Mitsubishi Pajero Dakar • Parkir Ruko
-                </span>
-                <div className="flex items-center gap-2 text-[10px] text-on-surface-variant mt-0.5">
-                  <span className="text-secondary font-semibold">📍 3.5 km (Mampang)</span>
-                  <span>•</span>
-                  <span>Ban Kanan Belakang Bocor</span>
-                </div>
-              </div>
-            </div>
-            <span className="material-symbols-outlined text-on-surface-variant" style={{ fontSize: 20 }}>
-              chevron_right
-            </span>
-          </div>
           </div>
         </div>
       </div>

@@ -183,8 +183,8 @@ function BookingContent() {
       .then((sbVehs) => {
         if (Array.isArray(sbVehs) && sbVehs.length > 0) {
           const mapped = sbVehs.map((v) => new Vehicle(v));
-          dbStore.setVehicles(mapped);
-          setVehicles(mapped);
+          const synced = dbStore.syncRemoteVehicles(mapped);
+          setVehicles(synced);
           if (!urlVehId) {
             const act = dbStore.getActiveVehicle(currentUser.id);
             if (act) setSelectedVehicleId(act.id);
@@ -195,9 +195,7 @@ function BookingContent() {
   }, [searchParams]);
 
   const selectedVehicle =
-    vehicles.find((v) => v.id === selectedVehicleId) ||
-    vehicles[0] ||
-    dbStore.vehicles[0];
+    vehicles.find((v) => v.id === selectedVehicleId) || vehicles[0];
 
   const selectedPkg = SERVICE_PACKAGES[category] || SERVICE_PACKAGES.tuneup;
   const basePrice = selectedPkg.price;
@@ -213,6 +211,7 @@ function BookingContent() {
   };
 
   const handleConfirmOrder = () => {
+    if (!selectedVehicle) return;
     setLoading(true);
 
     setTimeout(() => {
@@ -340,42 +339,61 @@ function BookingContent() {
                 </div>
               )}
 
-              <div className="bg-surface-container-lowest rounded-2xl p-4 shadow-sm border border-surface-container-high/60 relative overflow-hidden flex items-center justify-between">
-                <div className="absolute left-0 top-0 bottom-0 w-2 bg-primary"></div>
-                <div className="flex items-center gap-3.5 pl-2">
-                  <img
-                    src={selectedVehicle?.imageUrl || "https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&w=150&q=80"}
-                    alt={selectedVehicle?.model || "Kendaraan"}
-                    className="w-16 h-14 object-cover rounded-xl border border-surface-container-high/40"
-                  />
-                  <div className="flex flex-col">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-primary-fixed text-primary font-bold text-[10px]">
-                        {selectedVehicle?.isActive ? "UNIT UTAMA" : "UNIT GARASI"}
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-tertiary-fixed text-tertiary font-bold text-[10px]">
-                        Kondisi {selectedVehicle?.healthPercent ?? 94}%
+              {selectedVehicle ? (
+                <div className="bg-surface-container-lowest rounded-2xl p-4 shadow-sm border border-surface-container-high/60 relative overflow-hidden flex items-center justify-between">
+                  <div className="absolute left-0 top-0 bottom-0 w-2 bg-primary"></div>
+                  <div className="flex items-center gap-3.5 pl-2">
+                    <img
+                      src={selectedVehicle.imageUrl || "https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&w=150&q=80"}
+                      alt={selectedVehicle.model}
+                      className="w-16 h-14 object-cover rounded-xl border border-surface-container-high/40"
+                    />
+                    <div className="flex flex-col">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-primary-fixed text-primary font-bold text-[10px]">
+                          {selectedVehicle.isActive ? "UNIT UTAMA" : "UNIT GARASI"}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-tertiary-fixed text-tertiary font-bold text-[10px]">
+                          Kondisi {selectedVehicle.healthPercent ?? 94}%
+                        </span>
+                      </div>
+                      <h3 className="font-bold text-sm md:text-base text-on-surface mt-1">
+                        {selectedVehicle.brand} {selectedVehicle.model} {selectedVehicle.year ? `(${selectedVehicle.year})` : ""}
+                      </h3>
+                      <span className="text-xs text-on-surface-variant">
+                        {selectedVehicle.licensePlate} • Odometer: {(selectedVehicle.odometerKm ?? 0).toLocaleString("id-ID")} km
                       </span>
                     </div>
-                    <h3 className="font-bold text-sm md:text-base text-on-surface mt-1">
-                      {selectedVehicle?.brand} {selectedVehicle?.model} {selectedVehicle?.year ? `(${selectedVehicle.year})` : ""}
-                    </h3>
-                    <span className="text-xs text-on-surface-variant">
-                      {selectedVehicle?.licensePlate} • Odometer: {(selectedVehicle?.odometerKm ?? 34200).toLocaleString("id-ID")} km
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => router.push("/vehicles")}
+                    title="Ganti ke Garasi"
+                    className="w-9 h-9 rounded-full bg-surface-container-low flex items-center justify-center text-on-surface-variant hover:text-on-surface"
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+                      swap_horiz
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <div className="bg-amber-50 rounded-2xl p-4 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <span className="font-bold text-xs md:text-sm text-amber-950 block">
+                      Belum Ada Kendaraan di Garasi Anda
+                    </span>
+                    <span className="text-xs text-amber-900">
+                      Tambahkan minimal 1 kendaraan terlebih dahulu agar mekanik mengetahui unit yang akan diservis.
                     </span>
                   </div>
+                  <Link
+                    href="/vehicles"
+                    className="px-4 py-2 rounded-xl bg-primary text-on-primary font-bold text-xs text-center whitespace-nowrap shadow-sm hover:brightness-105"
+                  >
+                    + Tambah Kendaraan
+                  </Link>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => router.push("/vehicles")}
-                  title="Ganti ke Garasi"
-                  className="w-9 h-9 rounded-full bg-surface-container-low flex items-center justify-center text-on-surface-variant hover:text-on-surface"
-                >
-                  <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
-                    swap_horiz
-                  </span>
-                </button>
-              </div>
+              )}
             </div>
 
             {/* Paket Pengerjaan */}
@@ -709,7 +727,7 @@ function BookingContent() {
               {/* Big Desktop CTA */}
               <button
                 onClick={handleConfirmOrder}
-                disabled={loading}
+                disabled={loading || !selectedVehicle}
                 className="w-full h-14 rounded-2xl bg-primary text-on-primary font-bold text-sm md:text-base flex items-center justify-between px-5 shadow-xl hover:brightness-105 active:scale-[0.99] transition-all disabled:opacity-70 mt-2"
               >
                 <div className="text-left flex flex-col">
@@ -761,7 +779,7 @@ function BookingContent() {
       <div className="lg:hidden fixed bottom-0 left-0 right-0 p-4 bg-surface/95 backdrop-blur-md border-t border-surface-container-high/60 z-40">
         <button
           onClick={handleConfirmOrder}
-          disabled={loading}
+          disabled={loading || !selectedVehicle}
           className="w-full h-14 rounded-xl bg-primary text-on-primary font-bold flex items-center justify-between px-5 shadow-lg active:scale-[0.99] transition-all hover:brightness-105 disabled:opacity-70"
         >
           <div className="text-left flex flex-col">

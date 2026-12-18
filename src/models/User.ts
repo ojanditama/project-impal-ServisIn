@@ -1,4 +1,4 @@
-export type UserRole = "Customer" | "Mechanic" | "Admin";
+export type UserRole = "Customer" | "Mechanic";
 export type UserStatus = "Active" | "Pending" | "Suspended" | "Rejected";
 
 export interface UserProps {

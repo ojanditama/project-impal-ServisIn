@@ -14,11 +14,11 @@ import { SupabaseService } from "@/lib/supabase";
 export default function CustomerDashboardPage() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<User>(dbStore.users[0]);
-  const [activeOrder, setActiveOrder] = useState<ServiceOrder | undefined>(dbStore.orders[0]);
-  const [activeVehicle, setActiveVehicle] = useState<Vehicle | undefined>(dbStore.vehicles[0]);
+  const [activeOrder, setActiveOrder] = useState<ServiceOrder | undefined>(undefined);
+  const [activeVehicle, setActiveVehicle] = useState<Vehicle | undefined>(undefined);
 
   // ServisIn Wallet state
-  const [walletBalance, setWalletBalance] = useState<number>(650000);
+  const [walletBalance, setWalletBalance] = useState<number>(0);
   const [showBalance, setShowBalance] = useState<boolean>(true);
   const [userTier, setUserTier] = useState<"Regular" | "VIP">("Regular");
   const [showTopUpModal, setShowTopUpModal] = useState<boolean>(false);
@@ -30,15 +30,27 @@ export default function CustomerDashboardPage() {
   const [copiedTopUpVa, setCopiedTopUpVa] = useState<boolean>(false);
 
   useEffect(() => {
+    const syncDashboard = () => {
+      const user = dbStore.getCurrentUser();
+      setCurrentUser(user);
+      setWalletBalance(dbStore.getCustomerBalance(user.id));
+      setUserTier(dbStore.getUserTier(user.id));
+
+      // Load active vehicle locally (strictly for this user)
+      const veh = dbStore.getActiveVehicle(user.id);
+      setActiveVehicle(veh);
+
+      // Load active order for this customer (exclude already Paid/Cancelled)
+      const orders = dbStore.getOrders();
+      const ongoing = orders.find(
+        (o) => o.customerId === user.id && o.status !== "Paid" && o.status !== "Cancelled"
+      );
+      setActiveOrder(ongoing);
+    };
+
+    syncDashboard();
+
     const user = dbStore.getCurrentUser();
-    setCurrentUser(user);
-    setWalletBalance(dbStore.getCustomerBalance());
-    setUserTier(dbStore.getUserTier(user.id));
-
-    // Load active vehicle locally
-    const veh = dbStore.getActiveVehicle(user.id);
-    if (veh) setActiveVehicle(veh);
-
     // Sync vehicle from Supabase
     SupabaseService.getVehicles(user.id)
       .then((sbVehs) => {
@@ -62,16 +74,17 @@ export default function CustomerDashboardPage() {
           );
           const synced = dbStore.syncRemoteVehicles(mapped);
           const act = dbStore.getActiveVehicle(user.id) || synced.find((v) => v.isActive) || synced[0];
-          if (act) setActiveVehicle(act);
+          setActiveVehicle(act);
         }
       })
       .catch(() => {});
 
-    // Load orders
-    const orders = dbStore.getOrders();
-    if (orders.length > 0) {
-      setActiveOrder(orders[0]);
-    }
+    window.addEventListener("servisin_wallet_updated", syncDashboard);
+    window.addEventListener("servisin_vehicles_updated", syncDashboard);
+    return () => {
+      window.removeEventListener("servisin_wallet_updated", syncDashboard);
+      window.removeEventListener("servisin_vehicles_updated", syncDashboard);
+    };
   }, []);
 
   const handleOpenTopUp = () => {
@@ -83,9 +96,11 @@ export default function CustomerDashboardPage() {
   };
 
   const handleConfirmTopUpPayment = () => {
+    const cur = dbStore.getCurrentUser();
     const newBal = dbStore.topUpCustomerWallet(
       topUpAmount,
-      topUpMethod === "qris" ? "QRIS Instan" : "BCA Virtual Account"
+      topUpMethod === "qris" ? "QRIS Instan" : "BCA Virtual Account",
+      cur.id
     );
     setWalletBalance(newBal);
     setTopUpSuccess(true);
@@ -150,29 +165,40 @@ export default function CustomerDashboardPage() {
                     directions_car
                   </span>
                 </div>
-                <div className="flex flex-col">
-                  <div className="flex items-center gap-2">
+                {activeVehicle ? (
+                  <div className="flex flex-col">
+                    <div className="flex items-center gap-2">
+                      <span className="font-label-md text-label-md font-bold text-on-surface">
+                        {activeVehicle.brand} {activeVehicle.model}
+                      </span>
+                      <span className="px-1.5 py-0.2 bg-surface-container-highest text-on-surface font-mono text-[10px] rounded font-bold">
+                        {activeVehicle.licensePlate}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] text-on-surface-variant">
+                      <span className="flex items-center gap-1 text-tertiary font-semibold">
+                        <span className="w-1.5 h-1.5 rounded-full bg-tertiary"></span> Sehat
+                      </span>
+                      <span>•</span>
+                      <span>Odo {activeVehicle.odometerKm.toLocaleString("id-ID")} km</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col">
                     <span className="font-label-md text-label-md font-bold text-on-surface">
-                      {activeVehicle?.model || "Toyota Avanza Veloz 1.5"}
+                      Belum Ada Kendaraan
                     </span>
-                    <span className="px-1.5 py-0.2 bg-surface-container-highest text-on-surface font-mono text-[10px] rounded font-bold">
-                      {activeVehicle?.licensePlate || "B 1234 ABC"}
+                    <span className="text-[11px] text-on-surface-variant">
+                      Tambahkan unit kendaraan Anda di Garasi
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 text-[11px] text-on-surface-variant">
-                    <span className="flex items-center gap-1 text-tertiary font-semibold">
-                      <span className="w-1.5 h-1.5 rounded-full bg-tertiary"></span> Sehat
-                    </span>
-                    <span>•</span>
-                    <span>Odo 34.200 km</span>
-                  </div>
-                </div>
+                )}
               </div>
               <Link
                 href="/vehicles"
                 className="font-label-md text-label-md text-secondary font-bold hover:underline px-2 py-1"
               >
-                Ganti
+                {activeVehicle ? "Ganti" : "+ Tambah"}
               </Link>
             </div>
 
@@ -240,10 +266,10 @@ export default function CustomerDashboardPage() {
                     <span>Top Up</span>
                   </button>
                   <Link
-                    href="/payment?id=SRV-8942"
+                    href={activeOrder ? `/payment?id=${activeOrder.id}` : "/booking"}
                     className="h-9 px-3 rounded-xl bg-surface-container text-on-surface font-label-md text-xs font-bold flex items-center gap-1 hover:bg-surface-container-high"
                   >
-                    <span>Bayar</span>
+                    <span>{activeOrder ? "Bayar" : "Pesan"}</span>
                     <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
                       arrow_forward
                     </span>
@@ -355,7 +381,10 @@ export default function CustomerDashboardPage() {
                       {activeOrder.serviceType}
                     </h3>
                     <span className="font-body-sm text-xs text-on-surface-variant">
-                      Toyota Avanza Veloz (B 1234 ABC) • Jl. Sudirman No. 42
+                      {activeVehicle
+                        ? `${activeVehicle.brand} ${activeVehicle.model} (${activeVehicle.licensePlate})`
+                        : "Kendaraan Terdaftar"}{" "}
+                      • {activeOrder.locationCoord?.address || "Jakarta"}
                     </span>
                   </div>
                   <div className="text-left sm:text-right">
@@ -822,10 +851,10 @@ export default function CustomerDashboardPage() {
                   <span>Top Up Saldo</span>
                 </button>
                 <Link
-                  href="/payment?id=SRV-8942"
+                  href={activeOrder ? `/payment?id=${activeOrder.id}` : "/booking"}
                   className="h-11 rounded-xl bg-surface-container text-on-surface font-label-md text-xs font-bold flex items-center justify-center gap-1 hover:bg-surface-container-high transition-all"
                 >
-                  <span>Bayar Tagihan</span>
+                  <span>{activeOrder ? "Bayar Tagihan" : "Pesan Servis"}</span>
                   <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
                     arrow_forward
                   </span>
@@ -852,41 +881,63 @@ export default function CustomerDashboardPage() {
                 </Link>
               </div>
 
-              <div className="relative rounded-2xl overflow-hidden h-32 bg-slate-900 shadow-inner">
-                <img
-                  src={activeVehicle?.imageUrl || "https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&w=800&q=80"}
-                  alt="Mobil"
-                  className="w-full h-full object-cover opacity-85"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end justify-between p-3 text-white">
-                  <div>
-                    <span className="font-bold text-sm block">
-                      {activeVehicle?.model || "Toyota Avanza Veloz 1.5"}
-                    </span>
-                    <span className="text-[11px] text-white/80 font-mono">
-                      {activeVehicle?.licensePlate || "B 1234 ABC"} • {activeVehicle?.year || 2021}
-                    </span>
+              {activeVehicle ? (
+                <>
+                  <div className="relative rounded-2xl overflow-hidden h-32 bg-slate-900 shadow-inner">
+                    <img
+                      src={activeVehicle.imageUrl}
+                      alt={activeVehicle.model}
+                      className="w-full h-full object-cover opacity-85"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end justify-between p-3 text-white">
+                      <div>
+                        <span className="font-bold text-sm block">
+                          {activeVehicle.brand} {activeVehicle.model}
+                        </span>
+                        <span className="text-[11px] text-white/80 font-mono">
+                          {activeVehicle.licensePlate} • {activeVehicle.year}
+                        </span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white font-bold text-[10px]">
+                        {activeVehicle.healthPercent}% SEHAT
+                      </span>
+                    </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white font-bold text-[10px]">
-                    {activeVehicle?.healthPercent || 94}% SEHAT
-                  </span>
-                </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-2 bg-surface-container-low p-3 rounded-2xl text-xs">
-                <div>
-                  <span className="text-[10px] text-on-surface-variant block">Odometer:</span>
-                  <span className="font-bold text-on-surface font-mono">
-                    {activeVehicle?.odometerKm?.toLocaleString() || "34.200"} km
+                  <div className="grid grid-cols-2 gap-2 bg-surface-container-low p-3 rounded-2xl text-xs">
+                    <div>
+                      <span className="text-[10px] text-on-surface-variant block">Odometer:</span>
+                      <span className="font-bold text-on-surface font-mono">
+                        {activeVehicle.odometerKm.toLocaleString("id-ID")} km
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-on-surface-variant block">Servis Terakhir:</span>
+                      <span className="font-bold text-on-surface">
+                        {activeVehicle.lastServiceDate || "-"}
+                      </span>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="bg-surface-container-low rounded-2xl p-5 text-center border border-dashed border-surface-container-high flex flex-col items-center gap-2">
+                  <span className="material-symbols-outlined text-on-surface-variant text-3xl">
+                    no_crash
                   </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-on-surface-variant block">Servis Terakhir:</span>
-                  <span className="font-bold text-on-surface">
-                    {activeVehicle?.lastServiceDate || "12 Mei 2024"}
+                  <span className="text-xs font-bold text-on-surface">
+                    Belum Ada Kendaraan Terdaftar
                   </span>
+                  <p className="text-[11px] text-on-surface-variant leading-snug">
+                    Tambahkan kendaraan pertama Anda di Garasi Digital sebelum memesan servis.
+                  </p>
+                  <Link
+                    href="/vehicles"
+                    className="mt-1 px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold shadow-sm hover:brightness-105"
+                  >
+                    + Tambah Kendaraan
+                  </Link>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* Desktop AI Diagnostic Quick Access */}

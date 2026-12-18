@@ -283,6 +283,33 @@ export default function VehiclesPage() {
           </div>
         )}
 
+        {/* Empty State if User Has No Vehicles Yet */}
+        {!primaryVehicle && (
+          <div className="bg-surface-container-lowest rounded-3xl p-8 md:p-12 text-center border border-dashed border-surface-container-high shadow-sm flex flex-col items-center gap-3 mb-6">
+            <div className="w-16 h-16 rounded-2xl bg-primary-fixed text-primary flex items-center justify-center">
+              <span className="material-symbols-outlined" style={{ fontSize: 34 }}>
+                directions_car
+              </span>
+            </div>
+            <h2 className="font-headline-sm text-lg md:text-xl font-bold text-on-surface">
+              Garasi Anda Masih Kosong
+            </h2>
+            <p className="text-xs md:text-sm text-on-surface-variant max-w-md">
+              Belum ada kendaraan terdaftar untuk akun Anda. Daftarkan mobil atau motor pertama Anda sekarang beserta fotonya.
+            </p>
+            <button
+              type="button"
+              onClick={handleOpenModal}
+              className="mt-2 h-11 px-6 rounded-xl bg-primary text-on-primary font-bold text-xs md:text-sm flex items-center gap-2 shadow-md hover:brightness-105 active:scale-95 transition-all"
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+                add
+              </span>
+              <span>Tambah Kendaraan Pertama</span>
+            </button>
+          </div>
+        )}
+
         {/* Primary Active Vehicle Showcase Card */}
         {primaryVehicle && (
           <div className="bg-surface-container-lowest rounded-3xl p-5 md:p-8 shadow-md border border-surface-container-high/60 flex flex-col gap-6">

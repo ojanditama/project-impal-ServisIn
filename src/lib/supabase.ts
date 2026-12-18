@@ -41,7 +41,7 @@ export class SupabaseService {
     phone: string;
     email: string;
     password: string;
-    role: "Customer" | "Mechanic" | "Admin";
+    role: "Customer" | "Mechanic";
     avatarUrl?: string;
     rating?: number;
     bnspCertified?: boolean;
@@ -127,8 +127,8 @@ export class SupabaseService {
         }
       }
 
-      const dbRole = user.role.toUpperCase(); // 'CUSTOMER' | 'MECHANIC' | 'ADMIN'
-      const dbStatus = user.role === "Mechanic" ? "PENDING" : "ACTIVE";
+      const dbRole = user.role.toUpperCase(); // 'CUSTOMER' | 'MECHANIC'
+      const dbStatus = "ACTIVE";
       const dbTier = "REGULAR";
 
       const payload = {
@@ -210,7 +210,7 @@ export class SupabaseService {
    */
   public static async findUser(
     identifier: string,
-    role?: "Customer" | "Mechanic" | "Admin"
+    role?: "Customer" | "Mechanic"
   ): Promise<any | null> {
     try {
       const cleanPhone = identifier.replace(/[^0-9]/g, "");
@@ -805,7 +805,7 @@ export class SupabaseService {
     try {
       // 1. Get current wallet
       const current = await this.getWallet(userId);
-      const currentBalance = current ? current.balance : 650000;
+      const currentBalance = current ? current.balance : 0;
       const newBalance = currentBalance + amount;
 
       // 2. Upsert Wallet
@@ -850,7 +850,7 @@ export class SupabaseService {
   ): Promise<boolean> {
     try {
       const current = await this.getWallet(userId);
-      const currentBalance = current ? current.balance : 650000;
+      const currentBalance = current ? current.balance : 0;
       if (currentBalance < amount) return false;
       const newBalance = currentBalance - amount;
 
@@ -881,6 +881,50 @@ export class SupabaseService {
     } catch (err) {
       console.warn("[Supabase] deductWallet error:", err);
       return false;
+    }
+  }
+
+  /**
+   * Credit wallet balance in Supabase (e.g., mechanic receives payment)
+   */
+  public static async creditWallet(
+    userId: string = "usr-mec-001",
+    amount: number,
+    description: string = "Pendapatan Servis",
+    orderId?: string
+  ): Promise<{ success: boolean; newBalance: number }> {
+    try {
+      const current = await this.getWallet(userId);
+      const currentBalance = current ? current.balance : 0;
+      const newBalance = currentBalance + amount;
+
+      await fetch(`${SUPABASE_URL}/rest/v1/Wallet?on_conflict=userId`, {
+        method: "POST",
+        headers: this.getHeaders(),
+        body: JSON.stringify({
+          userId: userId,
+          balance: newBalance,
+          pin: current ? current.pin : "123456",
+          updatedAt: new Date().toISOString(),
+        }),
+      });
+
+      await fetch(`${SUPABASE_URL}/rest/v1/WalletTransaction`, {
+        method: "POST",
+        headers: this.getHeaders(),
+        body: JSON.stringify({
+          userId: userId,
+          type: "EARNING",
+          amount: amount,
+          description,
+          orderId: orderId || null,
+        }),
+      });
+
+      return { success: true, newBalance };
+    } catch (err) {
+      console.warn("[Supabase] creditWallet error:", err);
+      return { success: false, newBalance: 0 };
     }
   }
 }

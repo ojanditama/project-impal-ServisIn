@@ -52,7 +52,7 @@ export default function RegisterPage() {
                 phone: su.phone,
                 email: su.email,
                 passwordHash: su.passwordHash || "password123",
-                role: su.role === "MECHANIC" ? "Mechanic" : su.role === "ADMIN" ? "Admin" : "Customer",
+                role: su.role === "MECHANIC" ? "Mechanic" : "Customer",
                 status: su.status || "Active",
                 tier: su.tier || "Regular",
               })
@@ -89,11 +89,11 @@ export default function RegisterPage() {
       case "phone": {
         const cleanDigits = value.replace(/[^0-9]/g, "");
         if (!value.trim()) return "Nomor WhatsApp wajib diisi tidak boleh kosong.";
-        if (cleanDigits.length < 11) {
-          return `Nomor WhatsApp kurang dari 11 digit (saat ini ${cleanDigits.length} digit).`;
+        if (cleanDigits.length < 10) {
+          return `Nomor WhatsApp kurang dari 10 digit (saat ini ${cleanDigits.length} digit).`;
         }
-        if (cleanDigits.length > 11) {
-          return `Nomor WhatsApp lebih dari 11 digit (saat ini ${cleanDigits.length} digit, maksimal 11 digit).`;
+        if (cleanDigits.length > 10) {
+          return `Nomor WhatsApp lebih dari 10 digit (saat ini ${cleanDigits.length} digit, maksimal 10 digit).`;
         }
         // Check local store duplicate phone
         const duplicatePhone = dbStore.getUsers().find((u) => {
@@ -173,8 +173,8 @@ export default function RegisterPage() {
   // Autofill random test user that won't conflict with Supabase
   const handleAutoFillTest = () => {
     const randomSuffix = Math.floor(10000000 + Math.random() * 90000000);
-    // Standard exactly 11 digits: 81 + 9 digits = 11 digits
-    const generatedPhone = "81" + randomSuffix.toString().slice(0, 9);
+    // Standard exactly 10 digits: 081 + 7 digits = 10 digits
+    const generatedPhone = "081" + randomSuffix.toString().slice(0, 7);
     setName(role === "Customer" ? "Fauzan Pelanggan Baru" : "Fauzan Mekanik Mitra");
     setPhone(generatedPhone);
     setEmail(`user_${randomSuffix}@servisin.id`);
@@ -216,7 +216,7 @@ export default function RegisterPage() {
 
     try {
       const cleanDigits = phone.replace(/[^0-9]/g, "");
-      const fullPhone = cleanDigits.startsWith("0") ? cleanDigits : "0" + cleanDigits;
+      const fullPhone = cleanDigits;
       const res = await AuthController.handleRegister({
         name,
         phone: fullPhone,
@@ -448,7 +448,7 @@ export default function RegisterPage() {
               <span className="material-symbols-outlined" style={{ fontSize: 13 }}>
                 check_circle
               </span>{" "}
-              Wajib 11 Digit
+              Wajib 10 Digit
             </span>
           </div>
           <div className="flex gap-2">
@@ -471,7 +471,7 @@ export default function RegisterPage() {
                   setTouched((prev) => ({ ...prev, phone: true }));
                   setFieldErrors((prev) => ({ ...prev, phone: validateField("phone", phone) }));
                 }}
-                placeholder="81298453210 (11 digit)"
+                placeholder="0812345678 (10 digit)"
                 className={`w-full h-12 px-3.5 pr-10 rounded-xl text-on-surface font-body-md placeholder:text-on-surface-variant/50 focus:outline-none transition-all ${
                   touched.phone && fieldErrors.phone
                     ? "bg-error-container/10 border border-error ring-1 ring-error"
@@ -969,33 +969,16 @@ export default function RegisterPage() {
                 Pendaftaran Mitra Diterima!
               </h3>
               <p className="font-body-sm text-xs text-on-surface-variant mt-1.5 leading-relaxed">
-                Terima kasih, <strong>{name}</strong>! Berkas KTP dan sertifikasi keahlian Anda sedang ditinjau oleh Tim Operasional ServisIn.
+                Terima kasih, <strong>{name}</strong>! Berkas KTP dan sertifikasi keahlian Anda telah terdaftar dan akun mitra Anda siap digunakan.
               </p>
-            </div>
-
-            <div className="w-full bg-surface-container-low p-3 rounded-xl text-left text-xs flex flex-col gap-1 border border-surface-container-high/60">
-              <span className="font-bold text-on-surface">Tips Pengujian:</span>
-              <span className="text-[11px] text-on-surface-variant">
-                Buka panel <strong className="text-secondary">Admin Hub</strong> untuk menyetujui akun mitra ini dengan 1-klik, lalu masuk ke dashboard mekanik.
-              </span>
             </div>
 
             <div className="flex flex-col gap-2 w-full mt-1">
               <Link
-                href="/admin"
-                className="w-full h-12 rounded-xl bg-secondary text-on-secondary font-label-md text-label-md font-bold flex items-center justify-center gap-2 shadow-md hover:brightness-105"
+                href="/login?role=Mechanic"
+                className="w-full h-11 rounded-xl bg-primary-container text-on-primary font-label-md text-label-md font-bold flex items-center justify-center hover:brightness-105"
               >
-                <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
-                  admin_panel_settings
-                </span>
-                <span>Buka Panel Admin (Verifikasi Sekarang)</span>
-              </Link>
-
-              <Link
-                href="/login"
-                className="w-full h-11 rounded-xl bg-surface-container-low text-on-surface font-label-md text-label-md font-bold flex items-center justify-center hover:bg-surface-container"
-              >
-                Kembali ke Halaman Masuk
+                Masuk ke Akun Mekanik
               </Link>
             </div>
           </div>
@@ -1141,18 +1124,6 @@ export default function RegisterPage() {
                   arrow_forward
                 </span>
               </button>
-
-              {registeredProofData.role === "Mechanic" && (
-                <Link
-                  href="/admin"
-                  className="w-full h-10 rounded-xl bg-secondary-fixed text-secondary font-bold text-xs flex items-center justify-center gap-1 hover:brightness-105"
-                >
-                  <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
-                    admin_panel_settings
-                  </span>
-                  <span>Buka Panel Admin (Verifikasi Dokumen BNSP)</span>
-                </Link>
-              )}
             </div>
           </div>
         </div>

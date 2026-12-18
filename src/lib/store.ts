@@ -32,77 +32,11 @@ const initialUsers: User[] = [
     avatarUrl:
       "https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=200&h=200&q=80",
   }),
-  new User({
-    id: "usr-adm-001",
-    name: "Admin Pusat ServisIn",
-    phone: "081100223344",
-    email: "admin@servisin.id",
-    passwordHash: "admin123",
-    role: "Admin",
-    status: "Active",
-    avatarUrl:
-      "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=200&h=200&q=80",
-  }),
 ];
 
-const initialVehicles: Vehicle[] = [
-  new Vehicle({
-    id: "veh-001",
-    userId: "usr-cst-001",
-    brand: "Toyota",
-    model: "Avanza Veloz 1.5 AT",
-    year: 2021,
-    licensePlate: "B 1234 ABC",
-    isActive: true,
-    odometerKm: 34200,
-    healthPercent: 94,
-    color: "Silver Metalik",
-    imageUrl:
-      "https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&w=800&q=80",
-    lastServiceDate: "12 Mei 2024",
-  }),
-  new Vehicle({
-    id: "veh-002",
-    userId: "usr-cst-001",
-    brand: "Honda",
-    model: "Beat 110cc CBS",
-    year: 2022,
-    licensePlate: "B 5678 XYZ",
-    isActive: false,
-    odometerKm: 14500,
-    healthPercent: 88,
-    color: "Hitam Glossy",
-    imageUrl:
-      "https://images.unsplash.com/photo-1558981403-c5f9899a28bc?auto=format&fit=crop&w=800&q=80",
-    lastServiceDate: "10 Mar 2024",
-  }),
-];
+const initialVehicles: Vehicle[] = [];
 
-const initialOrders: ServiceOrder[] = [
-  new ServiceOrder({
-    id: "SRV-8942",
-    customerId: "usr-cst-001",
-    mechanicId: "usr-mec-001",
-    vehicleId: "veh-001",
-    serviceType: "Servis Berkala & Tune Up",
-    locationCoord: {
-      lat: -6.2088,
-      lng: 106.8456,
-      address: "Jl. Sudirman No. 42, RT 04 / RW 02, Menteng, Jakarta Pusat",
-    },
-    status: "Dispatched",
-    totalCost: 349000,
-    isEmergency: false,
-    isVIP: true,
-    items: [
-      { name: "Jasa Tune Up & 32 Pengecekan", price: 299000 },
-      { name: "Oli Mesin Shell Helix Ultra 4L", price: 50000 },
-      { name: "Biaya Kunjungan Mekanik (PROMO)", price: 0 },
-    ],
-    notes:
-      "Tarikan gas bawah agak berat saat mesin panas, tolong periksa celah busi dan filter udara.",
-  }),
-];
+const initialOrders: ServiceOrder[] = [];
 
 const initialDisputes: DisputeTicket[] = [
   new DisputeTicket({
@@ -129,6 +63,27 @@ export interface CustomerWalletData {
   balance: number;
   pin: string;
   history: WalletTransaction[];
+}
+
+export interface MechanicWalletTransaction {
+  id: string;
+  type: "EARNING" | "PAYOUT";
+  amount: number;
+  description: string;
+  timestamp: string;
+  orderId?: string;
+}
+
+export interface MechanicWalletData {
+  balance: number;
+  escrow: number;
+  dailyCompleted: number;
+  dailyTarget: number;
+  hoursOnline: string;
+  acceptanceRate: string;
+  rating: number;
+  todayEarnings: number;
+  history: MechanicWalletTransaction[];
 }
 
 // Global In-Memory and Persisted Storage
@@ -208,6 +163,7 @@ class ServisInDataStore {
     if (typeof window !== "undefined") {
       try {
         localStorage.setItem("servisin_current_user", JSON.stringify(user));
+        localStorage.removeItem("servisin_active_vehicle_id");
       } catch (e) {
         console.error("Error saving servisin_current_user:", e);
       }
@@ -267,7 +223,7 @@ class ServisInDataStore {
         const stored = localStorage.getItem("servisin_vehicles");
         if (stored) {
           const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) {
+          if (Array.isArray(parsed)) {
             currentList = parsed.map((v: any) => new Vehicle(v));
           }
         }
@@ -276,8 +232,7 @@ class ServisInDataStore {
       }
     }
     if (userId) {
-      const filtered = currentList.filter((v) => v.userId === userId);
-      return filtered.length > 0 ? filtered : currentList;
+      return currentList.filter((v) => v.userId === userId);
     }
     return currentList;
   }
@@ -412,7 +367,7 @@ class ServisInDataStore {
         const stored = localStorage.getItem("servisin_orders");
         if (stored) {
           const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) {
+          if (Array.isArray(parsed)) {
             return parsed.map((item: any) => new ServiceOrder(item));
           }
         }
@@ -461,51 +416,54 @@ class ServisInDataStore {
   // WALLET & VIP
   // =========================================================================
   public customerWallet: CustomerWalletData = {
-    balance: 650000,
+    balance: 0,
     pin: "123456",
-    history: [
-      {
-        id: "WAL-INIT-01",
-        type: "TOPUP",
-        amount: 650000,
-        description: "Saldo Awal ServisIn Wallet",
-        timestamp: "18 Nov 2026, 09:00 WIB",
-        method: "BCA Virtual Account",
-      },
-    ],
+    history: [],
   };
-  public mechanicWallet = {
-    balance: 1485000,
-    escrow: 165000,
-    dailyCompleted: 4,
+  public mechanicWallet: MechanicWalletData = {
+    balance: 0,
+    escrow: 0,
+    dailyCompleted: 0,
     dailyTarget: 5,
-    hoursOnline: "5j 20m",
-    acceptanceRate: "98%",
+    hoursOnline: "0j 0m",
+    acceptanceRate: "100%",
     rating: 4.92,
-    todayEarnings: 485000,
+    todayEarnings: 0,
+    history: [],
   };
 
-  public getCustomerBalance(): number {
+  private resolveCustomerId(userId?: string): string {
+    if (userId) return userId;
+    return this.getCurrentUser().id || "usr-cst-001";
+  }
+
+  public getCustomerBalance(userId?: string): number {
+    const uid = this.resolveCustomerId(userId);
     if (typeof window !== "undefined") {
-      const stored = localStorage.getItem("servisin_customer_balance");
+      const stored = localStorage.getItem(`servisin_customer_balance_${uid}`);
       if (stored !== null) {
         return parseFloat(stored) || 0;
       }
+      return 0;
     }
     return this.customerWallet.balance;
   }
 
-  public topUpCustomerWallet(amount: number, method: string = "QRIS"): number {
-    const current = this.getCustomerBalance();
+  public topUpCustomerWallet(
+    amount: number,
+    method: string = "QRIS",
+    userId?: string
+  ): number {
+    const uid = this.resolveCustomerId(userId);
+    const current = this.getCustomerBalance(uid);
     const newBalance = current + amount;
     this.customerWallet.balance = newBalance;
     if (typeof window !== "undefined") {
-      localStorage.setItem("servisin_customer_balance", newBalance.toString());
+      localStorage.setItem(`servisin_customer_balance_${uid}`, newBalance.toString());
       try {
-        const historyJson = localStorage.getItem("servisin_wallet_history");
-        const list: WalletTransaction[] = historyJson
-          ? JSON.parse(historyJson)
-          : [...this.customerWallet.history];
+        const historyKey = `servisin_wallet_history_${uid}`;
+        const historyJson = localStorage.getItem(historyKey);
+        const list: WalletTransaction[] = historyJson ? JSON.parse(historyJson) : [];
         list.unshift({
           id: "TOPUP-" + Date.now().toString(36).toUpperCase(),
           type: "TOPUP",
@@ -517,7 +475,8 @@ class ServisInDataStore {
           }),
           method,
         });
-        localStorage.setItem("servisin_wallet_history", JSON.stringify(list));
+        localStorage.setItem(historyKey, JSON.stringify(list));
+        window.dispatchEvent(new Event("servisin_wallet_updated"));
       } catch (e) {
         console.error(e);
       }
@@ -525,8 +484,7 @@ class ServisInDataStore {
 
     // Sync to Supabase Wallet table in background
     try {
-      const curUser = this.getCurrentUser();
-      SupabaseService.topUpWallet(curUser.id, amount, method).catch(() => {});
+      SupabaseService.topUpWallet(uid, amount, method).catch(() => {});
     } catch (e) {
       console.warn("Notice syncing topup to Supabase:", e);
     }
@@ -534,30 +492,35 @@ class ServisInDataStore {
     return newBalance;
   }
 
-  public deductCustomerWallet(amount: number, orderId?: string): boolean {
-    const current = this.getCustomerBalance();
+  public deductCustomerWallet(
+    amount: number,
+    orderId?: string,
+    userId?: string
+  ): boolean {
+    const uid = this.resolveCustomerId(userId);
+    const current = this.getCustomerBalance(uid);
     if (current < amount) return false;
     const newBalance = current - amount;
     this.customerWallet.balance = newBalance;
     if (typeof window !== "undefined") {
-      localStorage.setItem("servisin_customer_balance", newBalance.toString());
+      localStorage.setItem(`servisin_customer_balance_${uid}`, newBalance.toString());
       try {
-        const historyJson = localStorage.getItem("servisin_wallet_history");
-        const list: WalletTransaction[] = historyJson
-          ? JSON.parse(historyJson)
-          : [...this.customerWallet.history];
+        const historyKey = `servisin_wallet_history_${uid}`;
+        const historyJson = localStorage.getItem(historyKey);
+        const list: WalletTransaction[] = historyJson ? JSON.parse(historyJson) : [];
         list.unshift({
           id: "PAY-" + Date.now().toString(36).toUpperCase(),
           type: "PAYMENT",
           amount: -amount,
-          description: `Pembayaran Servis #${orderId || "SRV-8942"}`,
+          description: `Pembayaran Servis #${orderId || "ORDER"}`,
           timestamp: new Date().toLocaleString("id-ID", {
             dateStyle: "medium",
             timeStyle: "short",
           }),
           orderId,
         });
-        localStorage.setItem("servisin_wallet_history", JSON.stringify(list));
+        localStorage.setItem(historyKey, JSON.stringify(list));
+        window.dispatchEvent(new Event("servisin_wallet_updated"));
       } catch (e) {
         console.error(e);
       }
@@ -565,8 +528,7 @@ class ServisInDataStore {
 
     // Sync to Supabase Wallet table in background
     try {
-      const curUser = this.getCurrentUser();
-      SupabaseService.deductWallet(curUser.id, amount, orderId).catch(() => {});
+      SupabaseService.deductWallet(uid, amount, orderId).catch(() => {});
     } catch (e) {
       console.warn("Notice syncing deduct to Supabase:", e);
     }
@@ -574,32 +536,183 @@ class ServisInDataStore {
     return true;
   }
 
+  public getMechanicWalletData(mechanicId: string = "usr-mec-001"): MechanicWalletData {
+    const mid = mechanicId || "usr-mec-001";
+    if (typeof window !== "undefined") {
+      try {
+        const stored = localStorage.getItem(`servisin_mechanic_wallet_${mid}`);
+        if (stored) {
+          const parsed = JSON.parse(stored) as Partial<MechanicWalletData>;
+          return {
+            balance: Number(parsed.balance) || 0,
+            escrow: Number(parsed.escrow) || 0,
+            dailyCompleted: Number(parsed.dailyCompleted) || 0,
+            dailyTarget: Number(parsed.dailyTarget) || 5,
+            hoursOnline: parsed.hoursOnline || "0j 0m",
+            acceptanceRate: parsed.acceptanceRate || "100%",
+            rating: Number(parsed.rating) || 4.92,
+            todayEarnings: Number(parsed.todayEarnings) || 0,
+            history: Array.isArray(parsed.history) ? parsed.history : [],
+          };
+        }
+      } catch (e) {
+        console.error("Error reading mechanic wallet:", e);
+      }
+      return {
+        balance: 0,
+        escrow: 0,
+        dailyCompleted: 0,
+        dailyTarget: 5,
+        hoursOnline: "0j 0m",
+        acceptanceRate: "100%",
+        rating: 4.92,
+        todayEarnings: 0,
+        history: [],
+      };
+    }
+    return this.mechanicWallet;
+  }
+
+  public creditMechanicWallet(
+    mechanicId: string = "usr-mec-001",
+    amount: number,
+    orderId?: string,
+    description: string = "Pembayaran Jasa Servis"
+  ): MechanicWalletData {
+    const mid = mechanicId || "usr-mec-001";
+    const wallet = this.getMechanicWalletData(mid);
+    const cleanAmount = Math.max(0, Number(amount) || 0);
+
+    if (cleanAmount <= 0) return wallet;
+
+    // Prevent duplicate credit for the same paid order
+    if (
+      orderId &&
+      wallet.history.some((tx) => tx.type === "EARNING" && tx.orderId === orderId)
+    ) {
+      return wallet;
+    }
+
+    const updated: MechanicWalletData = {
+      ...wallet,
+      balance: wallet.balance + cleanAmount,
+      todayEarnings: wallet.todayEarnings + cleanAmount,
+      dailyCompleted: wallet.dailyCompleted + 1,
+      history: [
+        {
+          id: "EARN-" + Date.now().toString(36).toUpperCase(),
+          type: "EARNING",
+          amount: cleanAmount,
+          description: orderId ? `${description} (#${orderId})` : description,
+          orderId,
+          timestamp: new Date().toLocaleString("id-ID", {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }),
+        },
+        ...wallet.history,
+      ],
+    };
+
+    this.mechanicWallet = updated;
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(`servisin_mechanic_wallet_${mid}`, JSON.stringify(updated));
+        window.dispatchEvent(new Event("servisin_mechanic_wallet_updated"));
+      } catch (e) {
+        console.error("Error saving mechanic wallet:", e);
+      }
+    }
+
+    SupabaseService.creditWallet(
+      mid,
+      cleanAmount,
+      orderId ? `${description} (#${orderId})` : description,
+      orderId
+    ).catch(() => {});
+
+    return updated;
+  }
+
+  public withdrawMechanicWallet(
+    mechanicId: string = "usr-mec-001",
+    amount: number
+  ): { success: boolean; wallet: MechanicWalletData; message?: string } {
+    const mid = mechanicId || "usr-mec-001";
+    const wallet = this.getMechanicWalletData(mid);
+    const cleanAmount = Math.max(0, Number(amount) || 0);
+
+    if (cleanAmount <= 0 || cleanAmount > wallet.balance) {
+      return {
+        success: false,
+        wallet,
+        message: "Saldo dompet mekanik tidak mencukupi.",
+      };
+    }
+
+    const updated: MechanicWalletData = {
+      ...wallet,
+      balance: wallet.balance - cleanAmount,
+      history: [
+        {
+          id: "WD-" + Date.now().toString(36).toUpperCase(),
+          type: "PAYOUT",
+          amount: -cleanAmount,
+          description: "Penarikan Dana ke Rekening Bank",
+          timestamp: new Date().toLocaleString("id-ID", {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }),
+        },
+        ...wallet.history,
+      ],
+    };
+
+    this.mechanicWallet = updated;
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(`servisin_mechanic_wallet_${mid}`, JSON.stringify(updated));
+        window.dispatchEvent(new Event("servisin_mechanic_wallet_updated"));
+      } catch (e) {
+        console.error("Error saving mechanic payout:", e);
+      }
+    }
+
+    return { success: true, wallet: updated };
+  }
+
   public verifyCustomerPin(enteredPin: string): boolean {
     return enteredPin === (this.customerWallet.pin || "123456");
   }
 
-  public getUserTier(userId: string = "usr-cst-001"): "Regular" | "VIP" {
+  public getUserTier(userId?: string): "Regular" | "VIP" {
+    const uid = this.resolveCustomerId(userId);
     if (typeof window !== "undefined") {
-      const stored = localStorage.getItem("servisin_user_tier");
+      const stored = localStorage.getItem(`servisin_user_tier_${uid}`);
       if (stored === "VIP" || stored === "Regular") {
         return stored;
       }
     }
-    const u = this.getUsers().find((u) => u.id === userId);
+    const u = this.getUsers().find((u) => u.id === uid);
     return u?.tier || "Regular";
   }
 
-  public setUserTier(tier: "Regular" | "VIP", userId: string = "usr-cst-001"): void {
+  public setUserTier(tier: "Regular" | "VIP", userId?: string): void {
+    const uid = this.resolveCustomerId(userId);
     const list = this.getUsers();
-    const u = list.find((u) => u.id === userId);
+    const u = list.find((u) => u.id === uid);
     if (u) {
       u.tier = tier;
     }
     this.users = list;
     if (typeof window !== "undefined") {
-      localStorage.setItem("servisin_user_tier", tier);
+      localStorage.setItem(`servisin_user_tier_${uid}`, tier);
       try {
         localStorage.setItem("servisin_users", JSON.stringify(list));
+        const cur = this.getCurrentUser();
+        if (cur.id === uid) {
+          localStorage.setItem("servisin_current_user", JSON.stringify(new User({ ...cur, tier })));
+        }
       } catch (e) {
         console.error(e);
       }

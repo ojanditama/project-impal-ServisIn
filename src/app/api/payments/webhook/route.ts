@@ -45,7 +45,8 @@ export async function POST(request: Request) {
 
     const handled = PaymentController.handleWebhookCallback(
       baseOrderId,
-      isSettled ? "settlement" : transactionStatus
+      isSettled ? "settlement" : transactionStatus,
+      Number(grossAmount) || 0
     );
 
     if (isSettled) {
